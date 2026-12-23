@@ -6,6 +6,9 @@ it plays the table for you.
 
 There is no extra window: everything is in the game's own list of keys at the bottom right of the screen.
 
+Download: [Nexus Mods](https://www.nexusmods.com/crimsondesert/mods/5159) or
+[Releases](https://github.com/tslaceo/CDRestlessGambler/releases).
+
 ## What it does
 
 ### Advice
