@@ -1,0 +1,676 @@
+// Screen on a fake game interface: which rows there are, which one is lit, and that no removed row is ever touched.
+#include "screen.h"
+
+#include <utility>
+
+#include "fake_ui.h"
+
+using namespace rg;
+
+namespace {
+
+struct Desk {   // a Duo table's screen with nothing on it yet
+    FakeUi ui;
+    Screen screen{ui};
+    FakeView& duo = ui.view(0x0009);
+    Desk() { ui.screen = &screen; }
+};
+
+std::string keys(const Screen& screen) {
+    static const char* const names[] = {"None", "Check", "Call", "Raise", "Half", "AllIn", "Fold", "Start", "Back", "Accuse", "Autoplay", "Other"};
+    std::string all;
+    for (const Row& row : screen.rows()) all += (all.empty() ? "" : " ") + std::string(names[static_cast<int>(row.key)]) + (row.off ? "-" : "");
+    return all;
+}
+
+void frames(Desk& d, uint64_t from, uint64_t to) {   // every 16 ms
+    for (uint64_t now = from; now <= to; now += 16) d.screen.frame(now);
+}
+
+}  // namespace
+
+TEST(one_autoplay_row_after_clear_and_phase) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.clear(d.duo);
+    CHECK_EQ(see(d.duo), "");
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Autoplay");
+    d.ui.clear(d.duo);   // the two messages come in different frames
+    d.screen.frame(1176);
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");
+    frames(d, 1192, 1400);
+    CHECK_EQ(see(d.duo), "Autoplay, Back");
+    CHECK_EQ(d.ui.count("addRow"), 2);
+}
+
+TEST(our_row_waits_for_quiet) {   // the game removes the rows several times in a row; ours must not blink in between
+    Desk d;
+    d.screen.frame(5);
+    d.ui.clear(d.duo);
+    d.screen.frame(5000);   // quiet is counted from the first frame after the removal
+    d.screen.frame(5070);
+    d.ui.clear(d.duo);
+    d.screen.frame(5080);
+    d.screen.frame(5159);
+    CHECK_EQ(see(d.duo), "");
+    d.screen.frame(5160);
+    CHECK_EQ(see(d.duo), "Autoplay");
+    d.ui.clear(d.duo);
+    d.screen.frame(5170);
+    d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");   // the game's row comes first: no waiting
+    CHECK_EQ(see(d.duo), "Autoplay, Accuse");
+}
+
+TEST(no_blinking_in_recorded_removals) {   // milliseconds between the messages of real tables; "" is a removal
+    const std::pair<int, const char*> recorded[] = {
+        // Duo: the end of a round and the next deal
+        {0, ""}, {14, ""}, {10503, ""}, {15, ""}, {1, "Back"}, {15, ""}, {0, "Start"}, {1, "Back"}, {2046, ""}, {1299, ""}, {5084, ""},
+        {29, "Accuse"}, {5491, ""}, {45, "Accuse"}, {5630, ""}, {46, "Accuse"}, {5230, ""}, {44, "Accuse"}, {2962, ""}, {29, ""}, {3132, ""},
+        // dice, half a minute later: Start is pressed, the first roll
+        {30000, ""}, {1, ""}, {5777, ""}, {14, ""}, {4422, "Change Dice"}, {4537, ""},
+        // Duo again: the player leaves the table
+        {30000, ""}, {17, ""}, {1027, ""}, {30, ""},
+    };
+    Desk d;
+    uint64_t now = 100000, frame = now, alone = 0;   // alone: when our row was added without a row of the game
+    int added = 0;
+    for (const auto& [after, label] : recorded) {
+        for (now += after; frame <= now; frame += 16) {
+            const int before = d.ui.count("addRow");
+            d.screen.frame(frame);
+            if (d.ui.count("addRow") == before) continue;
+            alone = frame;
+            ++added;
+        }
+        if (*label) {
+            const std::string_view text = label;
+            d.ui.row(d.duo, text == "Back" ? "CardMiniGameButtonB" : text == "Start" ? "CardMiniGameButtonAPress" : "CardMiniGameButtonYPress", label);
+        } else {
+            CHECK(!alone || now - alone > 500);   // it was there for a while, not for a frame or two
+            d.ui.clear(d.duo);
+        }
+        alone = 0;
+    }
+    CHECK_EQ(added, 9);
+    CHECK_EQ(d.ui.count("addRow"), 15);   // six more at once, before a row of the game
+}
+
+// While an accusation is judged the game shows no keys at all, not even "View Hands": it takes them away with the list of the players.
+TEST(our_row_leaves_with_the_games_keys) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.screen.setAutoplay(true);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Stop Autoplay");
+    CHECK(!d.screen.hidden());
+
+    d.ui.clear(d.duo);   // the scene begins: a new phase first, the players a moment later
+    d.screen.frame(1176);
+    d.duo.players = 0;
+    for (uint64_t now = 1192; now < 16'000; now += 16) {
+        d.screen.frame(now);
+        if (!CHECK_EQ(see(d.duo), "")) return;
+        CHECK(d.screen.hidden());
+    }
+    CHECK_EQ(d.ui.count("addRow"), 1);
+
+    d.duo.players = 1;   // the next round: the game removes the rows once more before it adds its own
+    frames(d, 16'000, 16'048);
+    d.ui.clear(d.duo);
+    frames(d, 16'064, 16'096);
+    CHECK_EQ(see(d.duo), "");
+    d.ui.ready(d.duo);
+    frames(d, 16'112, 17'000);
+    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+    CHECK(!d.screen.hidden());
+    CHECK_EQ(d.ui.count("addRow"), 2);
+}
+
+TEST(our_row_is_taken_away_when_the_players_go_late) {   // it is on the screen again already
+    Desk d;
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Autoplay");
+    d.duo.players = 0;
+    frames(d, 1176, 5000);
+    CHECK_EQ(see(d.duo), "");
+    CHECK_EQ(d.ui.count("clearRows"), 1);
+    d.screen.setAutoplay(true);   // no dead row gets a new label
+    d.duo.players = 1;            // and it comes back without any row of the game, too
+    d.screen.frame(5016);
+    d.screen.frame(5079);
+    CHECK_EQ(see(d.duo), "");
+    d.screen.frame(5080);
+    CHECK_EQ(see(d.duo), "Stop Autoplay");
+    d.screen.setAutoplay(false);
+    CHECK_EQ(see(d.duo), "Autoplay");
+    CHECK_EQ(d.ui.count("addRow"), 2);
+}
+
+TEST(our_row_stays_beside_a_row_of_the_game) {   // before the first round the players are not shown yet, but Back is
+    Desk d;
+    d.duo.players = 0;
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1500);
+    CHECK_EQ(see(d.duo), "");
+    CHECK(d.screen.hidden());
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");
+    frames(d, 1516, 2000);
+    CHECK_EQ(see(d.duo), "Autoplay, Back");
+    CHECK(!d.screen.hidden());
+    CHECK_EQ(d.ui.count("clearRows"), 0);
+}
+
+TEST(an_unknown_screen_is_not_hidden) {
+    Desk d;
+    CHECK(!d.screen.hidden());
+    d.duo.players = 0;
+    d.ui.clear(d.duo);
+    CHECK(d.screen.hidden());
+    d.ui.close(d.duo);
+    d.screen.forget();
+    CHECK(!d.screen.hidden());   // and nothing of the old one is touched
+}
+
+TEST(our_row_is_first) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    d.screen.frame(16);
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(d.duo.rows[0]->action, "CardMiniGamePressLT");
+}
+
+TEST(our_row_reported_back_is_not_a_row_of_the_game) {
+    Desk d;
+    d.ui.ownRowsReported = true;
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    d.ui.ready(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(keys(d.screen), "Start Back");
+}
+
+TEST(no_second_autoplay_row_when_the_first_message_is_a_row) {   // the rows before it are unknown: ours may be there already
+    Desk d;
+    d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");
+    d.screen.frame(16);
+    CHECK_EQ(see(d.duo), "Accuse");
+    CHECK_EQ(keys(d.screen), "Accuse");
+    CHECK_EQ(d.screen.gameId(), 0x0009);
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Autoplay");
+}
+
+TEST(other_minigame_untouched) {
+    Desk d;
+    FakeView& wrestling = d.ui.view(0x0003, false);
+    d.ui.usedWidgets = true;   // even a widget that looks like ours is left as it is
+    d.ui.clear(wrestling);
+    d.ui.row(wrestling, "CardMiniGameButtonA", "Push");
+    d.screen.light(Key::Call, 40);
+    d.screen.frame(16);
+    CHECK_EQ(see(wrestling), "Push [rg-allin rg-lit 88%]");
+    CHECK(d.screen.rows().empty());
+    CHECK_EQ(d.screen.gameId(), 0);
+    CHECK_EQ(d.ui.count("addRow") + d.ui.count("+") + d.ui.count("-") + d.ui.count("text"), 0);
+}
+
+TEST(message_for_another_screen_ignored) {
+    Desk d;
+    FakeView& other = d.ui.view(0x0003, false);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    const std::string before = see(d.duo);
+    const unsigned stamp = d.screen.stamp();
+    d.ui.clear(other);
+    d.ui.ready(other);
+    d.ui.clear(other);
+    d.screen.frame(16);
+    CHECK_EQ(see(d.duo), before);
+    CHECK_EQ(d.screen.stamp(), stamp);
+    CHECK_EQ(d.screen.rows().size(), 6);
+    CHECK_EQ(d.screen.gameId(), 0x0009);
+}
+
+TEST(another_table_takes_over) {   // from Duo to the dice: nothing of the old screen is used
+    Desk d;
+    FakeView& dice = d.ui.view(0x0016);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.setAutoplay(true);
+    d.screen.light(Key::Raise, 33);
+    d.ui.close(d.duo);
+    d.ui.clear(dice);
+    d.ui.turn(dice);
+    d.screen.frame(16);
+    CHECK_EQ(see(dice), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    CHECK_EQ(d.screen.gameId(), 0x0016);
+
+    d.screen.light(Key::Raise, 33);   // and back, when a row is the first thing we hear of the other screen
+    d.ui.close(dice);
+    FakeView& duo = d.ui.view(0x0009);
+    d.ui.turn(duo);
+    CHECK_EQ(see(duo), "Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    CHECK_EQ(d.screen.rows().size(), 6);
+    CHECK_EQ(d.screen.gameId(), 0x0009);
+}
+
+TEST(b_is_fold_only_in_a_turn) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo, false, true);
+    CHECK_EQ(keys(d.screen), "Check- AllIn Half Raise Call Fold");
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");
+    CHECK_EQ(keys(d.screen), "Back");
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo, false);
+    CHECK_EQ(keys(d.screen), "Start- Back");
+}
+
+TEST(rows_hold_what_the_game_said) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonAPress", "Start", true);
+    d.ui.row(d.duo, "SomethingNew", "New");
+    if (!CHECK_EQ(d.screen.rows().size(), 2)) return;
+    const Row &start = d.screen.rows()[0], &other = d.screen.rows()[1];
+    CHECK(start.key == Key::Start && start.off);
+    CHECK_EQ(start.action, "CardMiniGameButtonAPress");
+    CHECK_EQ(start.label, "Start");
+    CHECK(start.widget == d.duo.rows[1]);   // the first one is ours
+    CHECK(other.key == Key::Other && !other.off);
+    CHECK_EQ(other.action, "SomethingNew");
+    CHECK(other.widget == d.duo.rows[2]);
+}
+
+TEST(stamp_and_since) {
+    Desk d;
+    const unsigned empty = d.screen.stamp();
+    d.screen.frame(1000);
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonAPress", "Start");
+    const unsigned one = d.screen.stamp();
+    CHECK(one != empty);
+    CHECK_EQ(d.screen.since(), 1000);   // between frames: the last known time
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");
+    const unsigned two = d.screen.stamp();
+    CHECK(two != one);
+    d.screen.frame(5000);   // the frame that sees the change knows better, for example after a pause
+    CHECK_EQ(d.screen.since(), 5000);
+    d.screen.frame(5016);
+    d.screen.light(Key::Raise, 5);
+    d.screen.setAutoplay(true);
+    d.screen.frame(5032);
+    CHECK_EQ(d.screen.since(), 5000);
+    CHECK_EQ(d.screen.stamp(), two);
+    d.ui.clear(d.duo);
+    CHECK(d.screen.stamp() != two);
+    CHECK_EQ(d.screen.since(), 5032);
+}
+
+TEST(light_marks_one_row_with_colour_and_percent) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold");
+    d.screen.light(Key::Raise, 34);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 34%], Call (off), Fold");
+    d.screen.light(Key::Check, 0);
+    CHECK_EQ(see(d.duo), "Autoplay, Check [rg-check rg-lit 0%], All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(every_key_has_its_colour) {
+    const std::pair<Key, const char*> all[] = {{Key::Check, "Check [rg-check rg-lit 50%]"}, {Key::Call, "Call [rg-call rg-lit 50%]"},
+                                               {Key::Raise, "Raise [rg-lit rg-raise 50%]"}, {Key::Half, "Half-Pot [rg-half rg-lit 50%]"},
+                                               {Key::AllIn, "All-in [rg-allin rg-lit 50%]"}, {Key::Fold, "Fold [rg-fold rg-lit 50%]"}};
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo, true, true);
+    for (const auto& [key, lit] : all) {
+        d.screen.light(key, 50);
+        const std::string now = see(d.duo);
+        CHECK(now.find(lit) != std::string::npos);
+        CHECK_EQ(now.find('['), now.rfind('['));   // and no other row
+    }
+}
+
+TEST(accuse_has_no_percent) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");
+    d.screen.light(Key::Accuse, -1);
+    CHECK_EQ(see(d.duo), "Autoplay, Accuse [rg-accuse rg-lit]");
+    d.screen.dark();
+    CHECK_EQ(see(d.duo), "Autoplay, Accuse");
+}
+
+TEST(only_moves_and_accuse_can_be_lit) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    for (const Key key : {Key::Start, Key::Back, Key::Autoplay, Key::Other, Key::None}) d.screen.light(key, 50);
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 50);
+    d.screen.light(Key::None, 50);   // no advice: nothing stays lit
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(grey_row_never_lit) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    d.screen.light(Key::Call, 40);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(dark_clears_everything) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Fold, 7);
+    d.screen.dark();
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    const size_t calls = d.ui.calls.size();
+    d.screen.dark();
+    CHECK_EQ(d.ui.calls.size(), calls);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);   // and it does not come back
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(same_light_makes_no_calls) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    size_t calls = d.ui.calls.size();
+    d.screen.light(Key::Raise, 33);
+    CHECK_EQ(d.ui.calls.size(), calls);
+    d.screen.light(Key::Call, 40);   // grey
+    calls = d.ui.calls.size();
+    d.screen.light(Key::Call, 40);
+    d.screen.light(Key::Accuse, -1);   // not there
+    d.screen.light(Key::Accuse, -1);
+    d.screen.frame(16);
+    CHECK_EQ(d.ui.calls.size(), calls);
+}
+
+TEST(rows_rebuilt_keep_the_light) {   // the player opened the help or took the other controller in his turn
+    Desk d;
+    const char* const lit = "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold";
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), lit);
+    d.ui.clear(d.duo);   // twice, with frames between, while the advice is repeated every frame
+    d.screen.frame(16);
+    d.screen.light(Key::Raise, 33);
+    d.ui.clear(d.duo);
+    d.screen.frame(32);
+    d.screen.light(Key::Raise, 33);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    CHECK_EQ(see(d.duo), lit);
+}
+
+TEST(light_stays_when_autoplay_is_on) {
+    Desk d;
+    const char* const lit = "Stop Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold";
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    d.screen.setAutoplay(true);
+    CHECK_EQ(see(d.duo), lit);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), lit);
+    d.screen.dark();
+    d.screen.light(Key::Raise, 33);
+    CHECK_EQ(see(d.duo), lit);
+    d.screen.setAutoplay(false);
+    CHECK_EQ(see(d.duo), std::string(lit).substr(5));
+}
+
+TEST(accuse_light_never_comes_back_by_itself) {   // the same key may be Kliff's own cheating or an honest opponent's turn now
+    for (const char* const label : {"Change Dice", "Hide Hand", "Accuse"}) {
+        Desk d;
+        d.ui.clear(d.duo);
+        d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");
+        d.screen.light(Key::Accuse, -1);
+        d.ui.clear(d.duo);
+        d.ui.row(d.duo, "CardMiniGameButtonYPress", label);
+        CHECK_EQ(see(d.duo), "Autoplay, " + std::string(label));
+        d.screen.light(Key::Accuse, -1);   // the caller says so again: lit again
+        CHECK_EQ(see(d.duo), "Autoplay, " + std::string(label) + " [rg-accuse rg-lit]");
+    }
+}
+
+TEST(light_waits_for_its_row) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonRB", "Check");
+    d.screen.light(Key::Raise, 33);   // the advice is faster than the rows
+    d.ui.row(d.duo, "CardMiniGameButtonRT", "All-in");
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in");
+    d.ui.row(d.duo, "CardMiniGameButtonY", "Raise");
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Raise [rg-lit rg-raise 33%]");
+    d.screen.dark();
+    d.ui.clear(d.duo);
+    d.screen.light(Key::Fold, 5);   // before any row
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold [rg-fold rg-lit 5%]");
+}
+
+TEST(light_forgotten_with_other_rows) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");   // the turn is over
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    d.screen.light(Key::Raise, 33);   // the same advice in a new turn is a new light
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold");
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonRB", "Check");
+    d.screen.light(Key::Check, 60);
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonRB", "Check");
+    CHECK_EQ(see(d.duo), "Autoplay, Check [rg-check rg-lit 60%]");
+    d.ui.row(d.duo, "CardMiniGameButtonAPress", "Start");   // a row the old set did not have: it is another set after all
+    CHECK_EQ(see(d.duo), "Autoplay, Check, Start");
+    d.screen.light(Key::Check, 60);
+    d.ui.clear(d.duo);
+    const unsigned stamp = d.screen.stamp();
+    d.ui.clear(d.duo);   // the second message changes nothing: the light still belongs to Check and Start
+    CHECK_EQ(d.screen.stamp(), stamp);
+    d.ui.row(d.duo, "CardMiniGameButtonYPress", "Accuse");
+    d.ui.row(d.duo, "CardMiniGameButtonRB", "Check");
+    CHECK_EQ(see(d.duo), "Autoplay, Accuse, Check");
+}
+
+TEST(reused_widget_starts_dark) {
+    Desk d;
+    d.ui.usedWidgets = true;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+    d.screen.light(Key::Raise, 33);
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold");
+}
+
+TEST(lit_without_a_place_for_the_percent) {
+    Desk d;
+    d.ui.percentPlace = false;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise [rg-lit rg-raise], Call (off), Fold");
+    d.screen.dark();
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(label_switches) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    d.screen.setAutoplay(true);
+    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+    const size_t calls = d.ui.calls.size();
+    d.screen.setAutoplay(true);
+    CHECK_EQ(d.ui.calls.size(), calls);
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Stop Autoplay");   // a new row has the right label at once
+    d.screen.setAutoplay(false);
+    CHECK_EQ(see(d.duo), "Autoplay");
+    d.ui.clear(d.duo);
+    d.screen.setAutoplay(true);   // while there is no row to change
+    d.ui.ready(d.duo);
+    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+}
+
+TEST(no_calls_after_forget) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    d.ui.clear(d.duo);   // our row is due
+    d.ui.close(d.duo);
+    const size_t calls = d.ui.calls.size();
+    d.screen.forget();
+    CHECK(d.screen.rows().empty());
+    CHECK_EQ(d.screen.gameId(), 0);
+    d.screen.frame(16);
+    d.screen.setAutoplay(true);
+    d.screen.light(Key::Call, 40);
+    d.screen.dark();
+    d.screen.setAutoplay(false);
+    frames(d, 1000, 1160);
+    CHECK_EQ(d.ui.calls.size(), calls);
+
+    FakeView& next = d.ui.view(0x0009);   // the next table works as the first one
+    d.ui.clear(next);
+    d.ui.turn(next);
+    CHECK_EQ(see(next), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
+}
+
+TEST(forget_with_rows_on_screen) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.setAutoplay(true);
+    d.screen.light(Key::Raise, 33);
+    const unsigned stamp = d.screen.stamp();
+    const size_t calls = d.ui.calls.size();
+    d.screen.forget();
+    d.screen.dark();
+    CHECK_EQ(d.ui.calls.size(), calls);
+    CHECK(d.screen.stamp() != stamp);
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Autoplay");   // a new table starts with autoplay off
+}
+
+TEST(forget_drops_every_pointer) {   // the screen is destroyed with a lit row and our row on it
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.setAutoplay(true);
+    d.screen.light(Key::Raise, 33);
+    d.ui.close(d.duo);
+    const size_t calls = d.ui.calls.size();
+    d.screen.forget();
+    d.screen.setAutoplay(false);
+    d.screen.dark();
+    d.screen.setAutoplay(true);
+    d.screen.light(Key::Call, 40);
+    frames(d, 1000, 1160);
+    d.screen.dark();
+    CHECK_EQ(d.ui.calls.size(), calls);
+}
+
+TEST(forgotten_screen_is_looked_at_again) {   // the same address may belong to another mini-game's screen now
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    d.screen.forget();
+    d.duo.root->inner = nullptr;   // no mark
+    d.ui.row(d.duo, "CardMiniGameButtonA", "Push");
+    CHECK(d.screen.rows().empty());
+    CHECK_EQ(d.screen.gameId(), 0);
+}
+
+TEST(recorded_round) {   // the messages of a real round of Duo, with the milliseconds between them
+    struct Step {
+        int after;
+        const char *what, *label;   // "clear" is also a change of phase
+        bool off;
+    };
+    const Step round[] = {
+        {0, "clear", "", false}, {15, "clear", "", false}, {1, "CardMiniGameButtonB", "Back", false},
+        {15, "clear", "", false}, {0, "CardMiniGameButtonAPress", "Start", false}, {1, "CardMiniGameButtonB", "Back", false},
+        {2045, "clear", "", false}, {1299, "clear", "", false}, {5084, "clear", "", false},
+        {29, "CardMiniGameButtonYPress", "Accuse", false}, {5491, "clear", "", false}, {45, "CardMiniGameButtonYPress", "Accuse", false},
+        {5630, "clear", "", false}, {46, "CardMiniGameButtonYPress", "Accuse", false}, {5230, "clear", "", false},
+        {44, "CardMiniGameButtonYPress", "Accuse", false}, {2962, "clear", "", false}, {29, "clear", "", false},
+        {3132, "clear", "", false}, {4050, "clear", "", false}, {2873, "clear", "", false},
+        {2353, "CardMiniGameButtonRB", "Check", true}, {0, "CardMiniGameButtonRT", "All-in", false}, {0, "CardMiniGameButtonX", "Half-Pot", false},
+        {0, "CardMiniGameButtonY", "Raise", false}, {1, "CardMiniGameButtonA", "Call", false}, {1, "CardMiniGameButtonB", "Fold", false},
+        {2852, "clear", "", false}, {15, "clear", "", false}, {4045, "clear", "", false}, {7445, "clear", "", false}, {15, "clear", "", false},
+        {15, "clear", "", false}, {1, "CardMiniGameButtonYPress", "Accuse", false}, {3404, "clear", "", false}, {3547, "clear", "", false},
+        {15, "clear", "", false}, {10296, "clear", "", false}, {15, "clear", "", false}, {0, "CardMiniGameButtonB", "Back", false},
+        {15, "clear", "", false}, {0, "CardMiniGameButtonAPress", "Start", false}, {1, "CardMiniGameButtonB", "Back", false},
+    };
+    Desk d;
+    uint64_t now = 1'000'000, frame = now;
+    size_t expected = 0;
+    bool started = false;
+    uint64_t removed = 0;
+    std::string seen, last;
+    for (const Step& step : round) {
+        for (now += step.after; frame <= now; frame += 16) {
+            d.screen.frame(frame);
+            if (!started) continue;
+            if (expected == 0 && frame < removed + 120 && d.duo.rows.empty()) continue;   // ours waits for quiet
+            if (!CHECK_EQ(d.duo.rows.size(), expected + 1)) return;
+            for (size_t i = 0; i < d.duo.rows.size(); ++i) CHECK_EQ(d.duo.rows[i]->label == "Autoplay", i == 0);
+            if (const std::string set = keys(d.screen); set != last) seen += (last = set) + ". ";
+        }
+        started = true;
+        if (std::string_view(step.what) == "clear") {
+            d.ui.clear(d.duo);
+            expected = 0;
+            removed = now;
+        } else {
+            d.ui.row(d.duo, step.what, step.label, step.off);
+            ++expected;
+        }
+        CHECK_EQ(d.screen.rows().size(), expected);
+    }
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK(seen.find("Check- AllIn Half Raise Call Fold. ") != std::string::npos);
+    CHECK(seen.find("Accuse. ") != std::string::npos);
+}
