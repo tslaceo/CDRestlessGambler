@@ -1,9 +1,12 @@
 // Screen on a fake game interface: which rows there are, which one is lit, and that no removed row is ever touched.
 #include "screen.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "fake_ui.h"
+
+#include <windows.h>   // after check.h: it defines "near" and "far"
 
 using namespace rg;
 
@@ -43,6 +46,29 @@ TEST(one_autoplay_row_after_clear_and_phase) {
     frames(d, 1192, 1400);
     CHECK_EQ(see(d.duo), "Autoplay, Back");
     CHECK_EQ(d.ui.count("addRow"), 2);
+}
+
+TEST(our_row_stands_after_start) {   // the keys to hold, which have a frame, stay together: View Hands and Start
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");   // the first seconds at a table: no Start yet
+    CHECK_EQ(see(d.duo), "Autoplay, Back");
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    CHECK_EQ(see(d.duo), "Start, Autoplay, Back");    // it has not moved: the list grows upwards
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo, false);
+    CHECK_EQ(see(d.duo), "Start (off), Autoplay, Back");   // a grey Start is still Start
+    d.ui.clear(d.duo);
+    d.ui.turn(d.duo);
+    CHECK_EQ(see(d.duo).substr(0, 15), "Autoplay, Check");   // on a turn it is the first
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonAPress", "Start");
+    CHECK_EQ(see(d.duo), "Start");
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "Start, Autoplay");          // nothing after Start: it comes by itself
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Back");
+    CHECK_EQ(see(d.duo), "Start, Autoplay, Back");    // and only once
 }
 
 TEST(our_row_waits_for_quiet) {   // the game removes the rows several times in a row; ours must not blink in between
@@ -123,7 +149,7 @@ TEST(our_row_leaves_with_the_games_keys) {
     CHECK_EQ(see(d.duo), "");
     d.ui.ready(d.duo);
     frames(d, 16'112, 17'000);
-    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Start, Stop Autoplay, Back");
     CHECK(!d.screen.hidden());
     CHECK_EQ(d.ui.count("addRow"), 2);
 }
@@ -174,13 +200,12 @@ TEST(an_unknown_screen_is_not_hidden) {
     CHECK(!d.screen.hidden());   // and nothing of the old one is touched
 }
 
-TEST(our_row_is_first) {
+TEST(our_row_is_first_on_a_turn) {
     Desk d;
     d.ui.clear(d.duo);
-    d.ui.ready(d.duo);
-    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    d.ui.turn(d.duo);
     d.screen.frame(16);
-    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
     CHECK_EQ(d.duo.rows[0]->action, "CardMiniGamePressLT");
 }
 
@@ -192,7 +217,7 @@ TEST(our_row_reported_back_is_not_a_row_of_the_game) {
     d.ui.clear(d.duo);
     frames(d, 1000, 1160);
     d.ui.ready(d.duo);
-    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");   // it was there already; the game itself removes the rows right before Start
     CHECK_EQ(keys(d.screen), "Start Back");
 }
 
@@ -286,7 +311,7 @@ TEST(rows_hold_what_the_game_said) {
     CHECK(start.key == Key::Start && start.off);
     CHECK_EQ(start.action, "CardMiniGameButtonAPress");
     CHECK_EQ(start.label, "Start");
-    CHECK(start.widget == d.duo.rows[1]);   // the first one is ours
+    CHECK(start.widget == d.duo.rows[0]);   // the next one is ours
     CHECK(other.key == Key::Other && !other.off);
     CHECK_EQ(other.action, "SomethingNew");
     CHECK(other.widget == d.duo.rows[2]);
@@ -359,7 +384,7 @@ TEST(only_moves_and_accuse_can_be_lit) {
     d.ui.clear(d.duo);
     d.ui.ready(d.duo);
     for (const Key key : {Key::Start, Key::Back, Key::Autoplay, Key::Other, Key::None}) d.screen.light(key, 50);
-    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Start, Autoplay, Back");
     d.ui.clear(d.duo);
     d.ui.turn(d.duo);
     d.screen.light(Key::Raise, 50);
@@ -537,7 +562,7 @@ TEST(label_switches) {
     d.ui.clear(d.duo);
     d.ui.ready(d.duo);
     d.screen.setAutoplay(true);
-    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Start, Stop Autoplay, Back");
     const size_t calls = d.ui.calls.size();
     d.screen.setAutoplay(true);
     CHECK_EQ(d.ui.calls.size(), calls);
@@ -549,7 +574,122 @@ TEST(label_switches) {
     d.ui.clear(d.duo);
     d.screen.setAutoplay(true);   // while there is no row to change
     d.ui.ready(d.duo);
-    CHECK_EQ(see(d.duo), "Stop Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Start, Stop Autoplay, Back");
+}
+
+// Byte by byte, so that nothing depends on how this file is read: "Автоплей", "Выключить автоплей", "자동 플레이", "자동 플레이 끄기".
+static const std::string kRussian = "\xD0\x90\xD0\xB2\xD1\x82\xD0\xBE\xD0\xBF\xD0\xBB\xD0\xB5\xD0\xB9";
+static const std::string kRussianStop = "\xD0\x92\xD1\x8B\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB8\xD1\x82\xD1\x8C "
+                                        "\xD0\xB0\xD0\xB2\xD1\x82\xD0\xBE\xD0\xBF\xD0\xBB\xD0\xB5\xD0\xB9";
+static const std::string kKorean = "\xEC\x9E\x90\xEB\x8F\x99 \xED\x94\x8C\xEB\xA0\x88\xEC\x9D\xB4";
+static const std::string kKoreanStop = kKorean + " \xEB\x81\x84\xEA\xB8\xB0";
+
+TEST(our_label_is_in_the_games_language) {
+    const struct {
+        const char* label;
+        std::string off, on;
+    } languages[] = {{"Назад", kRussian, kRussianStop}, {"뒤로", kKorean, kKoreanStop}, {"Back", "Autoplay", "Stop Autoplay"},
+                     {"Zurück", "Autoplay", "Stop Autoplay"}, {"戻る", "Autoplay", "Stop Autoplay"}, {"返回", "Autoplay", "Stop Autoplay"}};
+    for (const auto& [label, off, on] : languages) {
+        Desk d;
+        d.ui.clear(d.duo);
+        d.ui.row(d.duo, "CardMiniGameButtonB", label);
+        CHECK_EQ(see(d.duo), off + ", " + label);
+        CHECK_EQ(d.ui.count("relabel"), 0);   // right from the start: the game's label is known before our row is added
+        d.screen.setAutoplay(true);
+        CHECK_EQ(see(d.duo), on + ", " + label);
+        d.ui.clear(d.duo);
+        frames(d, 1000, 1160);
+        CHECK_EQ(see(d.duo), on);   // it stands alone, and the language is still known
+    }
+}
+
+TEST(our_row_is_there_before_the_language_is_known) {
+    for (const bool on : {false, true}) {
+        Desk d;
+        d.ui.clear(d.duo);
+        d.screen.setAutoplay(on);
+        frames(d, 1000, 1160);
+        CHECK_EQ(see(d.duo), on ? "Stop Autoplay" : "Autoplay");
+        d.ui.row(d.duo, "CardMiniGameButtonAPress", "Начать");
+        d.ui.row(d.duo, "CardMiniGameButtonB", "Назад");
+        CHECK_EQ(see(d.duo), (on ? kRussianStop : kRussian) + ", Начать, Назад");
+        CHECK_EQ(d.ui.count("relabel"), 1);
+        CHECK_EQ(d.ui.count("addRow"), 1);
+    }
+}
+
+TEST(a_label_in_no_language_changes_nothing) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Назад");
+    for (const char* label : {"", "5", "100%", "LT", "Esc"}) {
+        d.ui.clear(d.duo);
+        d.ui.row(d.duo, "CardMiniGameButtonB", label);
+        CHECK_EQ(see(d.duo), kRussian + ", " + label);
+    }
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "5 монет");   // one letter is enough
+    d.ui.row(d.duo, "CardMiniGameButtonA", "X 뒤로");
+    CHECK_EQ(see(d.duo), kKorean + ", 5 монет, X 뒤로");
+}
+
+TEST(the_next_table_may_be_in_another_language) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, "CardMiniGameButtonB", "Назад");
+    d.screen.forget();
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), kRussian);   // most likely the same one: no English for a moment at every table
+    d.ui.ready(d.duo);
+    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+
+    FakeView& dice = d.ui.view(0x0016);   // and without a word that the old one is gone
+    d.ui.clear(dice);
+    d.ui.row(dice, "CardMiniGameButtonB", "뒤로");
+    CHECK_EQ(see(dice), kKorean + ", 뒤로");
+    FakeView& five = d.ui.view(0x0123);
+    d.ui.clear(five);
+    d.ui.ready(five);
+    CHECK_EQ(see(five), "Start, Autoplay, Back");
+}
+
+TEST(another_screen_does_not_tell_the_language) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.ready(d.duo);
+    FakeView& other = d.ui.view(0x0002, false);
+    d.ui.row(other, "CardMiniGameButtonB", "Назад");
+    CHECK_EQ(see(d.duo), "Start, Autoplay, Back");
+}
+
+TEST(the_edges_of_the_alphabets_and_broken_labels) {
+    // Each label ends right before memory that cannot be read: one byte too far would crash.
+    auto* const page = static_cast<char*>(VirtualAlloc(nullptr, 0x2000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    DWORD old;
+    if (!CHECK(page) || !CHECK(VirtualProtect(page + 0x1000, 0x1000, PAGE_NOACCESS, &old))) return;
+    const auto ourLabel = [&](std::string_view label) {
+        char* const at = page + 0x1000 - label.size() - 1;
+        *std::copy(label.begin(), label.end(), at) = '\0';
+        Desk d;
+        d.ui.clear(d.duo);
+        d.screen.beforeRow(&d.duo, "CardMiniGameButtonB", at);
+        return see(d.duo);
+    };
+    for (const char* label : {"\xD0\x80", "\xD3\xBF", "\xD1\x91", "\xD0\xD0\x90", "\xFF\xD0\x90"}) CHECK_EQ(ourLabel(label), kRussian);
+    for (const char* label : {"\xEA\xB0\x80", "\xED\x9E\xA3", "\xEA\xEA\xB0\x80"}) CHECK_EQ(ourLabel(label), kKorean);
+    for (const char* label : {"\xCF\xBF", "\xD4\x80", "\xEA\xAF\xBF", "\xED\x9E\xA4",      // the letters next to them
+                              "\xD0", "\xD0 ", "\xEA", "\xEA\xB0", "\xEA\xB0 ", "\xEA\x80",   // cut
+                              "\x90\xD0", "\x80\x80\x80", "\xF0\x9F\x8E\xB2", "\xFF\xFE", ""})
+        CHECK_EQ(ourLabel(label), "Autoplay");
+    CHECK_EQ(ourLabel(kRussianStop.substr(0, 5)), kRussian);   // two whole letters and a half
+    VirtualFree(page, 0, MEM_RELEASE);
+
+    Desk d;
+    d.ui.clear(d.duo);
+    d.screen.beforeRow(&d.duo, nullptr, nullptr);
+    CHECK_EQ(see(d.duo), "Autoplay");
 }
 
 TEST(no_calls_after_forget) {
@@ -655,8 +795,10 @@ TEST(recorded_round) {   // the messages of a real round of Duo, with the millis
             d.screen.frame(frame);
             if (!started) continue;
             if (expected == 0 && frame < removed + 120 && d.duo.rows.empty()) continue;   // ours waits for quiet
+            const bool start = expected && d.duo.rows[0]->label == "Start";
+            if (start && expected == 1) continue;   // Back comes a millisecond later, and ours goes before it
             if (!CHECK_EQ(d.duo.rows.size(), expected + 1)) return;
-            for (size_t i = 0; i < d.duo.rows.size(); ++i) CHECK_EQ(d.duo.rows[i]->label == "Autoplay", i == 0);
+            for (size_t i = 0; i < d.duo.rows.size(); ++i) CHECK_EQ(d.duo.rows[i]->label == "Autoplay", i == start);
             if (const std::string set = keys(d.screen); set != last) seen += (last = set) + ". ";
         }
         started = true;
@@ -670,7 +812,7 @@ TEST(recorded_round) {   // the messages of a real round of Duo, with the millis
         }
         CHECK_EQ(d.screen.rows().size(), expected);
     }
-    CHECK_EQ(see(d.duo), "Autoplay, Start, Back");
+    CHECK_EQ(see(d.duo), "Start, Autoplay, Back");
     CHECK(seen.find("Check- AllIn Half Raise Call Fold. ") != std::string::npos);
     CHECK(seen.find("Accuse. ") != std::string::npos);
 }

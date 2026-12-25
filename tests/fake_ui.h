@@ -56,7 +56,7 @@ public:
         if (screen) screen->rowsGone(&v);
     }
     void row(FakeView& v, std::string action, std::string label, bool off = false) {
-        if (screen) screen->beforeRow(&v);
+        if (screen) screen->beforeRow(&v, action.c_str(), label.c_str());
         append(v, action, label, off);
         if (screen) screen->rowAdded(&v, action.c_str(), label.c_str(), off);
         action.assign(action.size(), '?');   // the game's strings do not outlive the message

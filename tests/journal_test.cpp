@@ -15,7 +15,7 @@ TEST(first_line_has_both_versions) {
     journal.line("seat %d: %s", 2, "Raise");
     const auto lines = folder.lines("RestlessGambler.log");   // read while the journal is still open: nothing is kept back
     if (!CHECK_EQ(lines.size(), 2)) return;
-    CHECK_EQ(lines[0], "Restless Gambler 1.0.0, CrimsonDesert.exe 1.0.0.4090");
+    CHECK_EQ(lines[0], "Restless Gambler 1.1.0, CrimsonDesert.exe 1.0.0.4090");
     CHECK_EQ(lines[1].substr(12), "  seat 2: Raise");
     CHECK(lines[1][2] == ':' && lines[1][5] == ':' && lines[1][8] == '.');   // 21:30:05.123
 }

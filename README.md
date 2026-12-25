@@ -118,11 +118,14 @@ Then the loader did not start the mod. Check that
 - in Vortex the mod is enabled and deployed;
 - you have started the game again since you installed the mod.
 
+If your other `.asi` mods work, move `RestlessGambler.asi` to the folder where they are, and leave no second copy in
+`bin64`. With OptiScaler that folder is `bin64\plugins`. The log still appears in `bin64`.
+
 ## Remove
 
 In Vortex, remove the mod and deploy. By hand, delete the three files from `bin64`, but leave `winmm.dll` if another mod
-needs it. The mod's log stays in `bin64` either way: delete `RestlessGambler.log` and the older one with `.old` in its
-name. Your saves need nothing.
+needs it. If you have moved `RestlessGambler.asi` to the folder of your other mods, delete it there. The mod's log stays
+in `bin64` either way: delete `RestlessGambler.log` and the older one with `.old` in its name. Your saves need nothing.
 
 ## The log
 
@@ -138,16 +141,21 @@ off: the game runs as if the mod were not there, and the log says what was not f
 games need that place, the mod still works in the rest. The advice comes back with a version of the mod made for the
 update.
 
-Another mod can cause the same without an update. If it has already changed one of these places when this mod looks for
-them, the place is "not found" too. To see whether that is the reason, start the game without your other mods that load
-code into it (`.asi` and `.dll` files), then put them back one at a time.
+Another mod can change one of these places too, in memory, while the game is running. This mod then looks the place up
+in the game's file, `CrimsonDesert.exe`, which it only reads, and works on top of the other mod's change. The log says
+"Changed by another mod" and names the place.
+
+If the place is still "not found", or something at the table does not work, another mod may be the reason. To find out,
+start the game without your other mods that load code into it (`.asi` and `.dll` files), then put them back one at a
+time.
 
 ## Known limits
 
 - Only Duo, Five-Card and Banker's Dice. Risker's Dice and the other minigames are left as they are.
 - No settings file. The autoplay key is always L2 / S; the game does not let you change its other keys at the table
   either.
-- "Autoplay" and "Stop Autoplay" are in English in every language. The other words are the game's own.
+- Our row is in the game's language only in English, Russian ("Автоплей") and Korean ("자동 플레이"). In every other
+  language it says "Autoplay". The other words are the game's own.
 - The page of another mod for this game warns that a loader named `winmm.dll` can get in the way of OptiScaler. The two
   have not been tested together.
 - Installing with other mod managers, such as DMM, has not been tested.

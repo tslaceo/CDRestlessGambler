@@ -611,7 +611,7 @@ struct Whole : GameSide, ClassNames {
     void turn(std::initializer_list<Move> moves) {
         clear();
         for (const Move move : moves) {
-            session.beforeRow(&view, view.game, at());
+            session.beforeRow(&view, view.game, actionOf(keyOf(move)), nameOf(move), at());
             ui.row(view, actionOf(keyOf(move)), nameOf(move));
             session.rowAdded(&view, view.game, actionOf(keyOf(move)), nameOf(move), false, at());
         }

@@ -52,10 +52,10 @@ void Session::rowsGone(void* view, uint16_t game, At at) {
     note(view, game);
 }
 
-void Session::beforeRow(void* view, uint16_t game, At at) {
+void Session::beforeRow(void* view, uint16_t game, const char* action, const char* label, At at) {
     if (!heard(view, game, at)) return;
     dropDeadRows();
-    screen_.beforeRow(view);
+    screen_.beforeRow(view, action, label);
     note(view, game);
 }
 

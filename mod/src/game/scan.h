@@ -1,5 +1,6 @@
 #pragma once
 // Byte patterns, and the search for all of them in one pass over the exe's code.
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -20,6 +21,7 @@ struct Pattern {
 // Where each pattern matches, in ascending order. Only parts with code are searched.
 std::vector<std::vector<uint32_t>> scan(const Image&, std::span<const Pattern>);
 
+bool inCode(const Image&, uint32_t rva, size_t size);
 bool matches(const Image&, uint32_t rva, const Pattern&);                      // also false outside of the code
 std::optional<uint32_t> linked(const Image&, uint32_t rva, const Pattern&);    // where the match at rva leads to
 

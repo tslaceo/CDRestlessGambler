@@ -12,15 +12,15 @@ pure := $(filter-out $(game),$(all))
 testing := $(wildcard tests/*.cpp)
 tooling := $(wildcard tools/*.cpp)
 objects = $(patsubst %,$(OBJ)/%.o,$(1))
-inside := $(call objects,$(filter mod/src/plugin.cpp mod/src/game/game_ui.cpp,$(all))) \
-          $(patsubst %,$(OBJ)/minhook/%.o,buffer hook trampoline hde/hde64)
+minhook := $(patsubst %,$(OBJ)/minhook/%.o,buffer hook trampoline hde/hde64)
+inside := $(call objects,$(filter mod/src/plugin.cpp mod/src/game/game_ui.cpp,$(all))) $(minhook)
 
 .PHONY: tests mod tools FORCE
 tests: out/tests.exe
 mod: $(if $(wildcard mod/src/main.cpp),out/RestlessGambler.asi) $(if $(wildcard mod/src/dev_payload.cpp),out/RestlessGambler-dev.dll)
 tools: $(patsubst tools/%.cpp,out/%.exe,$(tooling))
 
-out/tests.exe: $(call objects,$(testing)) $(OBJ)/rg.a $(OBJ)/sources
+out/tests.exe: $(call objects,$(testing)) $(minhook) $(OBJ)/rg.a $(OBJ)/sources
 	echo "link $@"
 	$(LINK) $(filter %.o %.a,$^) $(LIBS) -o $@
 

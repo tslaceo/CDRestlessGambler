@@ -28,7 +28,26 @@ const char* colourOf(Key key) {   // null: this key is never lit
     return nullptr;
 }
 
-const char* labelOf(bool autoplay) { return autoplay ? "Stop Autoplay" : "Autoplay"; }
+constexpr const char* kLabels[][2] = {   // in the order of Language: autoplay is off, on
+    {"Autoplay", "Stop Autoplay"},
+    {"Автоплей", "Выключить автоплей"},
+    {"자동 플레이", "자동 플레이 끄기"},
+};
+const char* labelOf(Language language, bool autoplay) { return kLabels[static_cast<size_t>(language)][autoplay]; }
+
+// Of the game's languages only Russian has Cyrillic letters and only Korean has Hangul. The label is UTF-8; the first such letter decides,
+// and bytes that make no letter are passed over.
+Language languageOf(const char* label) {
+    const auto more = [](uint8_t byte) { return (byte & 0xC0) == 0x80; };   // false for the zero at the end: nothing is read behind it
+    for (auto p = reinterpret_cast<const uint8_t*>(label); *p; ++p) {
+        if (*p >= 0xD0 && *p <= 0xD3 && more(p[1])) return Language::Russian;   // U+0400 to 04FF
+        if (*p < 0xEA || *p > 0xED || !more(p[1]) || !more(p[2])) continue;
+        const int letter = (p[0] & 0xF) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F);
+        if (letter >= 0xAC00 && letter <= 0xD7A3) return Language::Korean;
+    }
+    return Language::English;
+}
+
 const char* orEmpty(const char* text) { return text ? text : ""; }
 
 }  // namespace
@@ -54,8 +73,10 @@ void Screen::rowsGone(void* view) {
     changed();
 }
 
-void Screen::beforeRow(void* view) {
-    if (ours(view) && ownRowDue_) addOwnRow();
+void Screen::beforeRow(void* view, const char* action, const char* label) {
+    if (!ours(view)) return;
+    hear(orEmpty(label));
+    if (ownRowDue_ && keyOf(orEmpty(action), false) != Key::Start) addOwnRow();   // after Start: the keys to hold, with a frame, stay together
 }
 
 void Screen::rowAdded(void* view, const char* action, const char* label, bool off) {
@@ -87,7 +108,7 @@ void Screen::frame(uint64_t now) {
 void Screen::forget() {
     view_ = ownRow_ = lit_ = nullptr;
     game_ = 0;
-    ownRowDue_ = autoplay_ = false;
+    ownRowDue_ = autoplay_ = sure_ = false;   // the player can change the language before the next table
     wanted_ = Key::None;
     before_.clear();
     if (rows_.empty()) return;
@@ -122,9 +143,19 @@ void Screen::changed() {
 
 // --- our own row ---
 
+// A number or the name of a key looks like English, so it does not undo what another label at this table has told.
+void Screen::hear(const char* label) {
+    const Language heard = languageOf(label);
+    if (heard == Language::English && sure_) return;
+    sure_ = heard != Language::English;
+    if (heard == language_) return;
+    language_ = heard;
+    if (ownRow_) ui_.relabel(ownRow_, labelOf(language_, autoplay_));
+}
+
 void Screen::addOwnRow() {
     ownRowDue_ = false;
-    ui_.addRow(view_, actionOf(Key::Autoplay), labelOf(autoplay_));
+    ui_.addRow(view_, actionOf(Key::Autoplay), labelOf(language_, autoplay_));
     ownRow_ = ui_.lastRow(view_);
     wipe(ownRow_);
 }
@@ -132,7 +163,7 @@ void Screen::addOwnRow() {
 void Screen::setAutoplay(bool on) {
     if (on == autoplay_) return;
     autoplay_ = on;
-    if (ownRow_) ui_.relabel(ownRow_, labelOf(on));
+    if (ownRow_) ui_.relabel(ownRow_, labelOf(language_, on));
 }
 
 // --- the light ---

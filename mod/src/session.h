@@ -37,7 +37,7 @@ public:
 
     // Messages to a mini-game's screen. All 16 screens get every message; `game` is the id in the message.
     void rowsGone(void* view, uint16_t game, At);     // after the game has removed the rows
-    void beforeRow(void* view, uint16_t game, At);
+    void beforeRow(void* view, uint16_t game, const char* action, const char* label, At);
     void rowAdded(void* view, uint16_t game, const char* action, const char* label, bool off, At);
 
     // Every frame, for every table in the world.

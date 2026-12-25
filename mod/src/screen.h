@@ -23,6 +23,8 @@ struct GameUi {
     virtual void clearRows(void* view) = 0;   // removes all of them, ours too; rowsGone() is not called for it
 };
 
+enum class Language : uint8_t { English, Russian, Korean };   // of our row; English stands for all the others too
+
 // What the caller must do:
 // - Filter the messages by game id. All 16 mini-game screens get every message; only the screen whose id is in the message may reach us.
 // - Each frame: frame() first, then light() or dark(), then Autoplay::step().
@@ -35,7 +37,7 @@ class Screen {
 public:
     explicit Screen(GameUi&);
     void rowsGone(void* view);    // after the game has removed the rows
-    void beforeRow(void* view);   // just before the game adds a row
+    void beforeRow(void* view, const char* action, const char* label);   // just before the game adds a row; its label tells the language
     void rowAdded(void* view, const char* action, const char* label, bool off);   // just after
     void frame(uint64_t now);
     void forget();   // the table is gone, no pointer is used any more
@@ -54,6 +56,7 @@ private:
     bool ours(void* view);
     void take(void* view);
     void changed();
+    void hear(const char* label);
     void addOwnRow();
     void wipe(void* widget);
     void paint(bool on);
@@ -72,6 +75,8 @@ private:
     bool justGone_ = false;     // they were removed after the last frame
     uint64_t goneAt_ = 0;       // the first frame after the last removal
     void* ownRow_ = nullptr;    // its widget
+    Language language_ = Language::English;
+    bool sure_ = false;         // a label at this table was in language_; else it is the one of the last table
 
     Key wanted_ = Key::None;    // what to light; the row may be grey or not there yet
     int percent_ = -1;

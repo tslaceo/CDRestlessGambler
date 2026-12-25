@@ -1,6 +1,7 @@
 #include "game/addresses.h"
 
 #include <algorithm>
+#include <exception>
 
 #include "game/scan.h"
 #include "game/sites.h"
@@ -277,15 +278,60 @@ uint8_t gamesOf(Site site) {
     }
 }
 
+// All that the mod needs is numbered here: the sites, then the guards.
+const char* nameAt(size_t n) { return n < kSites ? kNames[n] : kGuards[n - kSites].name; }
+uint8_t gamesAt(size_t n) { return n < kSites ? gamesOf(static_cast<Site>(n)) : kGuards[n - kSites].games; }
+
+std::vector<Place> locateAll(const Image& image) {
+    std::vector<Place> guards;
+    const auto sites = locate(image, &guards);
+    guards.insert(guards.begin(), sites.begin(), sites.end());
+    return guards;
+}
+
+Addresses resultOf(const std::vector<Place>& places) {
+    Addresses result;
+    uint8_t lost = 0;
+    for (size_t n = 0; n < places.size(); ++n) {
+        if (places[n].matches == 1) {
+            if (n < kSites) result.rva[n] = places[n].rva;
+            continue;
+        }
+        result.missing.emplace_back(nameAt(n));
+        lost |= gamesAt(n);
+    }
+    result.games = kAll & ~lost;
+    result.usable = result.games != 0;
+    return result;
+}
+
+// Is this the file of the exe that runs? Then it has everything that memory has, at the same places. And that has to be most of what
+// the mod needs: other mods change a place or two, while code that is still packed has nothing to compare the file with.
+bool sameExe(const std::vector<Place>& memory, const std::vector<Place>& file) {
+    size_t same = 0;
+    for (size_t n = 0; n < memory.size(); ++n) {
+        if (memory[n].matches != 1) continue;
+        if (file[n].matches != 1 || file[n].rva != memory[n].rva) return false;
+        ++same;
+    }
+    return same > memory.size() / 2;
+}
+
 }  // namespace
 
 std::span<const Rule> rules() { return kRules; }
 std::span<const Guard> guards() { return kGuards; }
 
-std::string whyMissing(std::string_view exeVersion) {
-    if (exeVersion == RG_GAME_EXE) return "Another mod has probably changed the same place in the game's code: this version of the game is the right one";
-    return "The game has probably been updated: this version of the mod is made for CrimsonDesert.exe " RG_GAME_EXE
-           ". It can also be another mod that changes the same place in the game's code";
+std::string whyMissing(std::string_view exeVersion, FileSearch file) {
+    const bool known = exeVersion == RG_GAME_EXE;
+    const std::string updated = "The game has probably been updated: this version of the mod is made for CrimsonDesert.exe " RG_GAME_EXE;
+    if (file == FileSearch::Done)   // then no mod that changes the game in memory is to blame
+        return known ? "The game's file has probably been changed: it does not have the place either, though its version is the right one"
+                     : updated + ". The game's file does not have the place either";
+    const std::string why = known ? "Another mod has probably changed the same place in the game's code: this version of the game is the right one"
+                                  : updated + ". It can also be another mod that changes the same place in the game's code";
+    return why + (file == FileSearch::Different ? ". The game's file does not match the running game well enough, so nothing is taken from it"
+                                                : ". The game's file could not be read to look there");
 }
 
 const char* nameOf(Site site) { return site < Site::Count ? kNames[static_cast<size_t>(site)] : "?"; }
@@ -334,27 +380,34 @@ std::array<Place, kSites> locate(const Image& image, std::vector<Place>* guardPl
     return places;
 }
 
-Addresses resolve(const Image& image) {
-    Addresses result;
-    std::vector<Place> guardPlaces;
-    const std::array<Place, kSites> places = locate(image, &guardPlaces);
-    uint8_t lost = 0;
-    for (size_t n = 0; n < kSites; ++n) {
-        const auto site = static_cast<Site>(n);
-        if (places[n].matches == 1) {
-            result.rva[n] = places[n].rva;
-            continue;
-        }
-        result.missing.emplace_back(nameOf(site));
-        lost |= gamesOf(site);
+Addresses resolve(const Image& image) { return resultOf(locateAll(image)); }
+
+Addresses resolve(const Image& memory, const ReadExe& read) {
+    constexpr size_t kMoved = 32;   // a hook moves away fewer bytes from the start of a function
+    std::vector<Place> places = locateAll(memory), inFile;
+    Addresses result = resultOf(places);
+    if (result.missing.empty()) return result;
+    result.file = FileSearch::Unreadable;
+    try {
+        std::vector<uint8_t> storage;   // freed as soon as the search is over
+        Image file;
+        if (!read(storage, file)) return result;
+        inFile = locateAll(file);
+    } catch (const std::exception&) {   // no room for it: the mod goes on without the file
+        return result;
     }
-    for (size_t n = 0; n < guardPlaces.size(); ++n) {
-        if (guardPlaces[n].matches == 1) continue;
-        result.missing.emplace_back(kGuards[n].name);
-        lost |= kGuards[n].games;
+    result.file = FileSearch::Different;
+    if (!sameExe(places, inFile)) return result;
+    std::vector<std::string> fromFile;
+    for (size_t n = 0; n < places.size(); ++n) {
+        if (places[n].matches == 1 || inFile[n].matches != 1) continue;
+        if (!inCode(memory, inFile[n].rva, kMoved)) return result;   // it can be neither called nor hooked there
+        places[n] = inFile[n];   // also if memory has several: the file tells the game's own from the copies
+        fromFile.emplace_back(nameAt(n));
     }
-    result.games = kAll & ~lost;
-    result.usable = result.games != 0;
+    result = resultOf(places);
+    result.file = FileSearch::Done;
+    result.fromFile = std::move(fromFile);
     return result;
 }
 

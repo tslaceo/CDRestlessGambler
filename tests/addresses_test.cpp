@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <set>
 
 #include "../tools/thread_time.h"
@@ -50,7 +51,38 @@ struct FakeExe {
     void wipe(uint32_t rva) { std::memset(&bytes[rva], 0xCC, 16); }
     Image image() const { return {bytes.data(), {{kRemoveRows, kData - kRemoveRows, true}, {kData, kSize - kData, false}}}; }
     Addresses resolved() const { return resolve(image()); }
+    // As another mod does it: a jump to its own code, far outside of the exe, and nops up to the next instruction.
+    void jump(uint32_t rva, uint32_t nops = 0) {
+        bytes[rva] = 0xE9;
+        link(rva + 1, 0x20000000);
+        std::memset(&bytes[rva + 5], 0x90, nops);
+    }
 };
+
+// The exe in memory, where other mods have been, and its file.
+struct TwoExes {
+    FakeExe memory, file;
+    int reads = 0;
+    Addresses resolved() {
+        return resolve(memory.image(), [this](std::vector<uint8_t>& storage, Image& image) {
+            ++reads;
+            storage = file.bytes;
+            image = file.image();
+            image.base = storage.data();
+            return true;
+        });
+    }
+};
+
+bool allFound(const Addresses& found) {   // everything at its place, wherever it was looked for
+    for (const Rule& rule : rules())
+        if (!CHECK_EQ(found.rva[static_cast<size_t>(rule.site)], FakeExe::at(rule.site))) return false;
+    return CHECK(found.missing.empty()) && CHECK(found.usable) && CHECK_EQ(found.games, kAll);
+}
+bool likeBefore(const Addresses& found, const Addresses& memoryOnly) {   // the file has changed nothing
+    return CHECK(found.rva == memoryOnly.rva) && CHECK(found.missing == memoryOnly.missing) && CHECK_EQ(found.games, memoryOnly.games) &&
+           CHECK_EQ(found.usable, memoryOnly.usable) && CHECK(found.fromFile.empty());
+}
 
 }  // namespace
 
@@ -86,11 +118,19 @@ TEST(two_matches_are_none) {
 }
 
 TEST(the_journal_names_the_likely_cause) {   // a hook of another mod at the beginning of a function hides it as well as an update does
-    const std::string known = whyMissing(RG_GAME_EXE), other = whyMissing("1.0.0.4100"), none = whyMissing("unknown");
-    CHECK(known.starts_with("Another mod has probably changed"));
-    for (const std::string& text : {other, none}) CHECK(text.starts_with("The game has probably been updated"));
-    for (const std::string& text : {known, other, none}) CHECK(text.find("another mod") != std::string::npos || text.find("Another mod") != std::string::npos);
-    CHECK(other.find(RG_GAME_EXE) != std::string::npos);
+    const auto has = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+    for (const FileSearch file : {FileSearch::Unreadable, FileSearch::Different}) {   // nobody knows whether the file has it
+        const std::string known = whyMissing(RG_GAME_EXE, file), other = whyMissing("1.0.0.4100", file), none = whyMissing("unknown", file);
+        CHECK(known.starts_with("Another mod has probably changed"));
+        for (const std::string& text : {other, none}) CHECK(text.starts_with("The game has probably been updated") && has(text, "another mod"));
+        CHECK(has(other, RG_GAME_EXE));
+        for (const std::string& text : {known, other, none}) CHECK(has(text, file == FileSearch::Unreadable ? "could not be read" : "does not match"));
+    }
+    // The file does not have it either: no mod that works in memory is to blame.
+    const std::string known = whyMissing(RG_GAME_EXE, FileSearch::Done), other = whyMissing("1.0.0.4100", FileSearch::Done);
+    CHECK(other.starts_with("The game has probably been updated") && has(other, RG_GAME_EXE));
+    CHECK(known.starts_with("The game's file has probably been changed"));
+    for (const std::string& text : {known, other}) CHECK(!has(text, "nother mod") && has(text, "file"));
 }
 
 TEST(a_copy_in_the_data_does_not_count) {
@@ -205,6 +245,153 @@ TEST(places_of_the_guards) {
     }
 }
 
+// ---- What other mods have changed in memory is looked for in the file
+
+TEST(the_file_is_not_read_when_memory_has_everything) {
+    TwoExes exes;
+    const Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK_EQ(exes.reads, 0);
+    CHECK_EQ(found.file, FileSearch::NotNeeded);
+    CHECK(found.fromFile.empty());
+}
+
+TEST(two_real_patches) {   // a jump in the middle of ParseMarkup and one at the start of SetText
+    TwoExes exes;
+    const uint32_t call = FakeExe::at(Site::ParseMarkup) + 0x1E;
+    CHECK_EQ(exes.memory.bytes[call], 0xE8);
+    exes.memory.jump(call);
+    exes.memory.jump(FakeExe::at(Site::SetText), 4);
+    CHECK(exes.memory.resolved().missing == Names{"ParseMarkup", "SetText"});
+    const Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK_EQ(exes.reads, 1);
+    CHECK_EQ(found.file, FileSearch::Done);
+    CHECK(found.fromFile == Names{"ParseMarkup", "SetText"});
+}
+
+TEST(any_place_may_be_patched) {
+    const auto check = [](uint32_t rva, const char* name, uint32_t nops) {
+        TwoExes exes;
+        exes.memory.jump(rva, nops);
+        const Addresses found = exes.resolved();
+        if (!CHECK(allFound(found) && found.fromFile == Names{name})) std::printf("  ^ %s\n", name);
+    };
+    for (const Rule& rule : rules()) {
+        check(FakeExe::at(rule.site), nameOf(rule.site), 0);
+        if (rule.target) check(FakeExe::lead(rule.site), nameOf(rule.site), 9);   // the code that leads to it
+    }
+    for (size_t n = 0; n < guards().size(); ++n) check(FakeExe::guard(n) + 2, guards()[n].name, 0);
+}
+
+TEST(patched_phases_hide_clear_rows_too) {
+    TwoExes exes;
+    exes.memory.jump(FakeExe::at(Site::PhaseCards));
+    exes.memory.jump(FakeExe::at(Site::PhaseDice));
+    CHECK(exes.memory.resolved().missing == Names{"ClearRows", "PhaseCards", "PhaseDice"});
+    const Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK(found.fromFile == Names{"ClearRows", "PhaseCards", "PhaseDice"});
+}
+
+TEST(what_the_file_does_not_have_either_stays_missing) {   // an update has changed the dice, another mod ParseMarkup
+    TwoExes exes;
+    for (FakeExe* exe : {&exes.memory, &exes.file}) exe->wipe(FakeExe::at(Site::PhaseDice));
+    exes.memory.jump(FakeExe::at(Site::ParseMarkup));
+    const Addresses found = exes.resolved();
+    CHECK_EQ(found.file, FileSearch::Done);
+    CHECK(found.fromFile == Names{"ParseMarkup"});
+    CHECK(found.missing == Names{"PhaseDice"});
+    CHECK_EQ(found.rva[static_cast<size_t>(Site::PhaseDice)], 0);
+    CHECK_EQ(found.games, kAll & ~kDice);
+}
+
+TEST(two_matches_in_the_file_are_none) {
+    TwoExes exes;
+    exes.file.copy(Site::Press, FakeExe::kSpare);
+    exes.memory.jump(FakeExe::at(Site::Press));
+    const Addresses found = exes.resolved();
+    CHECK(likeBefore(found, exes.memory.resolved()));
+    CHECK_EQ(found.file, FileSearch::Done);
+}
+
+TEST(the_file_tells_the_original_from_a_copy) {   // another mod has put a copy of the function into the exe's memory
+    TwoExes exes;
+    exes.memory.copy(Site::Press, FakeExe::kSpare);
+    CHECK(exes.memory.resolved().missing == Names{"Press"});
+    const Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK(found.fromFile == Names{"Press"});
+}
+
+TEST(a_file_that_disagrees_is_not_believed) {   // it is not the exe that runs: its other addresses may be wrong as well
+    TwoExes moved, gone;
+    moved.memory.copy(Site::Press, FakeExe::kSpare);
+    moved.memory.wipe(FakeExe::at(Site::Press));   // memory has it once, but not where the file has it
+    gone.file.wipe(FakeExe::at(Site::Press));      // the file does not have it at all
+    for (TwoExes* exes : {&moved, &gone}) {
+        exes->memory.jump(FakeExe::at(Site::PhaseDice));
+        const Addresses found = exes->resolved();
+        CHECK_EQ(found.file, FileSearch::Different);
+        CHECK(likeBefore(found, exes->memory.resolved()));
+        CHECK(found.missing == Names{"PhaseDice"});
+        CHECK_EQ(found.games, kAll & ~kDice);   // what memory has goes on working, as without the file
+    }
+    CHECK_EQ(moved.resolved().rva[static_cast<size_t>(Site::Press)], FakeExe::kSpare);
+}
+
+TEST(memory_must_have_most_of_it) {   // code that is still closed or packed has nothing to compare the file with
+    TwoExes exes;
+    std::fill(exes.memory.bytes.begin(), exes.memory.bytes.end(), uint8_t{0});
+    Addresses found = exes.resolved();
+    CHECK_EQ(found.file, FileSearch::Different);
+    CHECK(likeBefore(found, exes.memory.resolved()));
+    CHECK(!found.usable);
+    exes.memory.put(FakeExe::at(Site::Press), ruleOf(Site::Press).code, 0);   // one thing in common proves nothing either
+    found = exes.resolved();
+    CHECK_EQ(found.file, FileSearch::Different);
+    CHECK_EQ(found.rva[static_cast<size_t>(Site::SetText)], 0);
+}
+
+TEST(one_more_than_half_is_most_of_it) {
+    const size_t all = kSites + guards().size(), lost = all - (all / 2 + 1);
+    if (!CHECK(lost < guards().size())) return;
+    TwoExes exes;
+    for (size_t n = 0; n < lost; ++n) exes.memory.wipe(FakeExe::guard(n));
+    Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK_EQ(found.fromFile.size(), lost);
+    exes.memory.wipe(FakeExe::guard(lost));   // now it is half
+    found = exes.resolved();
+    CHECK_EQ(found.file, FileSearch::Different);
+    CHECK(likeBefore(found, exes.memory.resolved()));
+    CHECK_EQ(found.missing.size(), lost + 1);
+}
+
+TEST(a_place_that_memory_has_closed_is_not_taken) {   // nobody can call or hook what cannot be read
+    TwoExes exes;
+    Image memory = exes.memory.image();
+    const uint32_t from = FakeExe::at(Site::SetText);
+    memory.parts = {{0x800, from - 0x800, true}, {from + 0x10, FakeExe::kData - from - 0x10, true}};
+    const Addresses found = resolve(memory, [&](std::vector<uint8_t>&, Image& image) { return image = exes.file.image(), true; });
+    CHECK_EQ(found.file, FileSearch::Different);
+    CHECK(found.missing == Names{"SetText"});
+    CHECK_EQ(found.rva[static_cast<size_t>(Site::SetText)], 0);
+}
+
+TEST(without_the_file_all_is_as_before) {
+    FakeExe memory;
+    memory.jump(FakeExe::at(Site::ShowStick));
+    const ReadExe failures[] = {[](std::vector<uint8_t>&, Image&) { return false; },
+                                [](std::vector<uint8_t>&, Image&) -> bool { throw std::bad_alloc(); }};   // no room for 0.3 GB
+    for (const ReadExe& read : failures) {
+        const Addresses found = resolve(memory.image(), read);
+        CHECK_EQ(found.file, FileSearch::Unreadable);
+        CHECK(likeBefore(found, memory.resolved()));
+        CHECK_EQ(found.games, kAll & ~kFiveCard);
+    }
+}
+
 TEST(nothing_in_an_empty_exe) {
     const Addresses found = resolve({});
     CHECK(!found.usable);
@@ -314,6 +501,22 @@ TEST(real_exe) {
         std::memcpy(&storage[rva], was, sizeof was);
         CHECK(changed.missing == Names{nameOf(site)});
         CHECK_EQ(changed.rva[static_cast<size_t>(site)], 0);
+    }
+
+    // The two patches that other mods have really made: E8 -> E9 at +1E, and a jump with four nops over the first nine bytes.
+    {
+        std::vector<uint8_t> patched = storage;
+        const uint32_t call = kKnown[0].second + 0x1E, text = found.rva[static_cast<size_t>(Site::SetText)];
+        CHECK_EQ(patched[call], 0xE8);
+        CHECK(!std::memcmp(&patched[text], "\x48\x85\xD2\x0F\x84", 5));
+        patched[call] = 0xE9;
+        std::memcpy(&patched[text], "\xE9\x00\x00\x00\x20\x90\x90\x90\x90", 9);
+        const Image memory{patched.data(), image.parts};
+        CHECK(resolve(memory).missing == Names{"ParseMarkup", "SetText"});
+        const Addresses both = resolve(memory, [&](std::vector<uint8_t>& bytes, Image& file) { return fileImage(path, bytes, file); });
+        CHECK(both.missing.empty());
+        CHECK(both.rva == found.rva);
+        CHECK(both.fromFile == Names{"ParseMarkup", "SetText"});
     }
 
     std::vector<Place> places;

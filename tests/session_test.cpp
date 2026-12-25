@@ -41,7 +41,7 @@ struct TheGame : GameSide, ClassNames {
     // The messages, the way the plugin tells them.
     void clear(FakeView& v) { ui.clear(v), session.rowsGone(&v, v.game, at()); }
     void row(FakeView& v, const std::string& action, const std::string& label, bool off = false) {
-        session.beforeRow(&v, v.game, at());
+        session.beforeRow(&v, v.game, action.c_str(), label.c_str(), at());
         ui.row(v, action, label, off);
         session.rowAdded(&v, v.game, action.c_str(), label.c_str(), off, at());
     }
@@ -145,7 +145,7 @@ TEST(kliffs_table_is_found) {
     w.frames(table, 100);
     CHECK_EQ(w.log.count("Table: Duo, game 0009"), 1);
     CHECK_EQ(w.log.count("Keys: Start, Back"), 1);
-    CHECK_EQ(see(view), "Autoplay, Start, Back");
+    CHECK_EQ(see(view), "Start, Autoplay, Back");
 }
 
 TEST(other_tables_cost_nothing) {
@@ -191,7 +191,7 @@ TEST(a_message_for_another_screen_changes_nothing) {   // all 16 screens get eve
     AtTable w;
     FakeView& five = w.ui.view(kFive);
     w.session.rowsGone(&five, kDuo, w.at());
-    w.session.beforeRow(&five, kDuo, w.at());
+    w.session.beforeRow(&five, kDuo, "CardMiniGameButtonRB", "Check", w.at());
     w.session.rowAdded(&five, kDuo, "CardMiniGameButtonRB", "Check", false, w.at());
     CHECK_EQ(see(five), "");
     w.toggle(w.table);
@@ -220,7 +220,7 @@ TEST(the_end_of_the_game) {
     AtTable w;
     w.toggle(w.table);
     w.frames(w.table, 100);
-    CHECK_EQ(see(w.view), "Stop Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Stop Autoplay, Back");
     w.clear(w.view);
     w.table.phase(Phase::GameEnd);
     w.frame(w.table);
@@ -256,9 +256,9 @@ TEST(a_new_table_after_the_old_one_vanished) {   // a save is loaded: table and 
     table.sit(1, 900, 30).gameId(kDuo);
     AtTable::takesReady(table);
     w.ready(view);
-    CHECK_EQ(see(view), "Autoplay, Start, Back");   // off again, from the first moment on
+    CHECK_EQ(see(view), "Start, Autoplay, Back");   // off again, from the first moment on
     w.frames(table, 5000);
-    CHECK_EQ(see(view), "Autoplay, Start, Back");   // and only one row of ours
+    CHECK_EQ(see(view), "Start, Autoplay, Back");   // and only one row of ours
     CHECK_EQ(w.log.count("Left the table: it has stopped"), 1);
     CHECK_EQ(w.log.count("Autoplay is off: the table is gone"), 1);
     CHECK_EQ(w.log.count("Table: "), 2);
@@ -279,7 +279,7 @@ TEST(a_save_loaded_at_the_table_brings_another_thread) {   // the interface runs
         AtTable::takesReady(table);
         w.ready(view);
         w.frames(table, 5000);
-        CHECK_EQ(see(view), "Autoplay, Start, Back");
+        CHECK_EQ(see(view), "Start, Autoplay, Back");
         CHECK(w.presses.empty());
         CHECK_EQ(w.log.count("Table: "), 2);
         CHECK_EQ(w.log.count("Autoplay is off: the table is gone"), 1);
@@ -308,7 +308,31 @@ TEST(the_same_screen_serves_the_next_table) {
     w.frames(w.table, 100);
     w.now += 20'000;
     w.ready(w.view);
-    CHECK_EQ(see(w.view), "Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Autoplay, Back");
+}
+
+TEST(our_row_speaks_the_games_language) {
+    TheGame w;
+    FakeView& view = w.ui.view(kDuo);
+    FakeTable table(Game::Duo);
+    table.sit(2, 1674, 60).gameId(kDuo);
+    AtTable::takesReady(table);
+    w.clear(view);
+    w.row(view, "CardMiniGameButtonB", "Назад");
+    CHECK_EQ(see(view), "Автоплей, Назад");   // from the first moment on
+    w.frames(table, 100);
+    w.toggle(table);
+    w.frames(table, 100);
+    CHECK_EQ(see(view), "Выключить автоплей, Назад");
+    CHECK_EQ(w.log.count("Autoplay is on"), 1);   // the journal stays English
+
+    table.phase(Phase::GameEnd);   // the player changes the language in the settings and sits down again
+    w.frame(table);
+    w.now += 60'000;
+    table.phase(Phase::Ready);
+    w.ready(view);
+    w.frames(table, 100);
+    CHECK_EQ(see(view), "Start, Autoplay, Back");
 }
 
 TEST(a_new_table_at_the_old_address) {   // and it moves before its first message
@@ -322,7 +346,7 @@ TEST(a_new_table_at_the_old_address) {   // and it moves before its first messag
     FakeView& view = w.ui.view(kDuo);
     w.ready(view);
     w.frames(w.table, 5000);
-    CHECK_EQ(see(view), "Autoplay, Start, Back");
+    CHECK_EQ(see(view), "Start, Autoplay, Back");
     CHECK(w.presses.empty());
 }
 
@@ -337,7 +361,7 @@ TEST(the_rows_of_a_new_table_come_before_its_first_frame) {
     table.sit(1, 900, 30).gameId(kDuo);
     AtTable::takesReady(table);
     w.ready(w.view);
-    CHECK_EQ(see(w.view), "Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Autoplay, Back");
     w.frames(table, 100);
     CHECK_EQ(w.log.last(), "Keys: Start, Back");
     w.toggle(table);
@@ -351,7 +375,7 @@ TEST(a_pause_keeps_the_rows) {
     w.frames(w.table, 100);
     w.now += 30'000;
     w.frames(w.table, 100);
-    CHECK_EQ(see(w.view), "Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Autoplay, Back");
     CHECK_EQ(w.log.count("Autoplay is off: the table is gone"), 1);   // it could be another table at the same address
     w.toggle(w.table);
     w.frames(w.table, 1600);
@@ -380,7 +404,7 @@ TEST(a_new_sitting_after_a_short_silence) {
         AtTable::takesReady(w.table);
         w.frames(w.table, 5000);
         CHECK(w.presses.empty());
-        CHECK_EQ(see(view), "Autoplay, Start, Back");
+        CHECK_EQ(see(view), "Start, Autoplay, Back");
         CHECK_EQ(w.log.count("Left the table: it has stopped"), 1);
         CHECK_EQ(w.log.count("Autoplay is off: the table is gone"), 1);
         CHECK_EQ(w.log.count("Table: "), 2);
@@ -452,13 +476,13 @@ TEST(the_autoplay_key) {
     w.toggle(w.table);
     w.frames(w.table, 32);
     CHECK_EQ(w.log.last(), "Autoplay is on");
-    CHECK_EQ(see(w.view), "Stop Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Stop Autoplay, Back");
     w.now += 500;
     w.toggle(w.table);
     w.toggle(w.table);   // reported twice
     w.frames(w.table, 32);
     CHECK_EQ(w.log.last(), "Autoplay is off: the player turned it off");
-    CHECK_EQ(see(w.view), "Autoplay, Start, Back");
+    CHECK_EQ(see(w.view), "Start, Autoplay, Back");
     const FakeTable other(Game::Duo);
     w.now += 500;
     w.toggle(other);
@@ -547,10 +571,10 @@ TEST(the_scene_after_an_accusation) {
         w.view.players = 2;
         w.ready(w.view);
         w.frames(w.table, 400);
-        CHECK_EQ(see(w.view), "Stop Autoplay, Start, Back");
+        CHECK_EQ(see(w.view), "Start, Stop Autoplay, Back");
         w.toggle(w.table);
         w.frames(w.table, 32);
-        CHECK_EQ(see(w.view), "Autoplay, Start, Back");
+        CHECK_EQ(see(w.view), "Start, Autoplay, Back");
         CHECK_EQ(w.log.last(), "Autoplay is off: the player turned it off");
     }
 }
@@ -588,7 +612,7 @@ TEST(our_row_is_back_before_the_scene_begins) {   // the players go without a me
         w.ready(w.view);
         AtTable::takesReady(w.table);
         w.frames(w.table, 1600);
-        CHECK_EQ(see(w.view), ours + ", Start, Back");
+        CHECK_EQ(see(w.view), "Start, " + ours + ", Back");
         CHECK_EQ(w.log.count("Autoplay presses Start"), on ? 1 : 0);   // it is still on
         CHECK_EQ(w.log.count("Autoplay is off"), 0);
     }

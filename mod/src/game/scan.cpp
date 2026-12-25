@@ -49,12 +49,6 @@ void search(const uint8_t* base, uint32_t from, uint32_t to, const Pattern& p, A
         if (same(at, p)) found.push_back(static_cast<uint32_t>(at - base));
 }
 
-bool inCode(const Image& image, uint32_t rva, size_t size) {
-    return std::ranges::any_of(image.parts, [&](const Image::Part& part) {
-        return part.code && rva >= part.rva && size <= part.size && rva - part.rva <= part.size - size;
-    });
-}
-
 }  // namespace
 
 Pattern::Pattern(const char* text) {
@@ -88,6 +82,12 @@ std::vector<std::vector<uint32_t>> scan(const Image& image, std::span<const Patt
     }
     for (auto& places : found) std::ranges::sort(places);   // the parts may come in any order
     return found;
+}
+
+bool inCode(const Image& image, uint32_t rva, size_t size) {
+    return std::ranges::any_of(image.parts, [&](const Image::Part& part) {
+        return part.code && rva >= part.rva && size <= part.size && rva - part.rva <= part.size - size;
+    });
 }
 
 bool matches(const Image& image, uint32_t rva, const Pattern& p) {

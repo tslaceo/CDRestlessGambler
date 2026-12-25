@@ -1,5 +1,17 @@
 # Restless Gambler - Changelog
 
+## 1.1.0
+
+For the same version of the game, 2.07.03.
+
+- Works beside more mods. When another one has changed the same place in the game's code, this mod now finds the place
+  in the game's file and works on top of the change, where 1.0.0 switched itself off. The log names such places.
+- Two copies of the mod in different folders no longer get in each other's way: only one of them works. When you update,
+  replace the old file all the same: beside a forgotten 1.0.0 this version steps aside and lets the old one work.
+- The row "Autoplay" is in Russian ("Автоплей") or Korean ("자동 플레이") when the game is. In the game's other languages it
+  stays in English.
+- Between rounds the row "Autoplay" stands between Start and Back, not above Start.
+
 ## 1.0.0
 
 The first release, for Crimson Desert 2.07.03.

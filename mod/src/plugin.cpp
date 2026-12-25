@@ -17,9 +17,11 @@
 #include <utility>
 #include <vector>
 
+#include "copies.h"
 #include "game/addresses.h"
 #include "game/class_names.h"
 #include "game/game_ui.h"
+#include "game/hook.h"
 #include "game/image.h"
 #include "game/markup.h"
 #include "journal.h"
@@ -62,7 +64,7 @@ struct Originals {
 // ---- The mod's state
 
 struct Plugin {
-    Journal journal;
+    Journal& journal;
     Addresses found;
     RttiNames names;
     RealUi ui;
@@ -70,8 +72,8 @@ struct Plugin {
     std::atomic<bool> active = false;
     std::atomic<bool> toldCss = false;
 
-    Plugin(uint8_t* exe, const Image& image, Addresses addresses)
-        : found(std::move(addresses)), names(image), ui(exe, found), session(ui, ui, names, journal) {}
+    Plugin(Journal& opened, uint8_t* exe, const Image& image, Addresses addresses)
+        : journal(opened), found(std::move(addresses)), names(image), ui(exe, found), session(ui, ui, names, journal) {}
 };
 // Never freed: a thread of the game may still be inside a hook when the mod stops or the game exits.
 Plugin* plugin = nullptr;
@@ -177,7 +179,7 @@ const char* textOf(GameText** text) { return text && *text && (*text)->text ? (*
 void onAddRow(void* screen, uint16_t* game, GameText** action, GameText** label, uint64_t off, uint64_t price, uint64_t zero) {
     const uint16_t id = *game;
     if (id != plugin->ui.gameId(screen)) return original.addRow(screen, game, action, label, off, price, zero);
-    guarded([&](Session& s) { s.beforeRow(screen, id, here()); });
+    guarded([&](Session& s) { s.beforeRow(screen, id, textOf(action), textOf(label), here()); });
     const uint32_t before = RealUi::rowCount(screen);
     original.addRow(screen, game, action, label, off, price, zero);
     if (RealUi::rowCount(screen) <= before) return;   // the game had a reason not to add it
@@ -235,18 +237,18 @@ const Hook kHooks[] = {
 
 // All or none. What only one game needs may be missing: that game is off then.
 bool setHooks(uint8_t* exe) {
-    const auto failed = [](const char* what, MH_STATUS status) {
-        plugin->journal.line("Nothing is changed: %s: %s", what, MH_StatusToString(status));
+    const auto failed = [](const char* what, const char* why) {
+        plugin->journal.line("Nothing is changed: %s: %s", what, why);
         return false;
     };
-    if (const MH_STATUS status = MH_Initialize(); status != MH_OK) return failed("MinHook", status);
+    if (const MH_STATUS status = MH_Initialize(); status != MH_OK) return failed("MinHook", MH_StatusToString(status));
     for (const Hook& hook : kHooks) {
         const uint32_t rva = plugin->found.rva[static_cast<size_t>(hook.site)];
         if (!rva) continue;
-        const MH_STATUS status = MH_CreateHook(exe + rva, hook.ours, hook.original);
-        if (status == MH_OK) continue;
+        const char* const why = createHook(exe + rva, hook.ours, hook.original);
+        if (!why) continue;
         MH_Uninitialize();   // none of them is on yet
-        return failed(nameOf(hook.site), status);
+        return failed(nameOf(hook.site), why);
     }
     plugin->ui.addRowFn = original.addRow;
     plugin->ui.clearRowsFn = original.clearRows;
@@ -255,7 +257,7 @@ bool setHooks(uint8_t* exe) {
     if (const MH_STATUS status = MH_EnableHook(MH_ALL_HOOKS); status != MH_OK) {
         plugin->active = false;
         MH_DisableHook(MH_ALL_HOOKS);
-        return failed("setting the hooks", status);
+        return failed("setting the hooks", MH_StatusToString(status));
     }
     return true;
 }
@@ -287,7 +289,7 @@ std::string utf8(std::wstring_view text) {
 }
 
 // Today's date, for the times in the other lines, and which build this is: the name of its file, without the folder, and its time.
-void tellBuild() {
+void tellBuild(Journal& journal) {
     HMODULE own = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&plugin), &own);
     const std::wstring path = fileOf(own);
@@ -296,24 +298,31 @@ void tellBuild() {
     GetLocalTime(&now);
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file) && FileTimeToSystemTime(&file.ftLastWriteTime, &utc))
         SystemTimeToTzSpecificLocalTime(nullptr, &utc, &built);
-    plugin->journal.line("%04d-%02d-%02d. %s of %04d-%02d-%02d %02d:%02d:%02d", now.wYear, now.wMonth, now.wDay,
-                         utf8(std::wstring_view(path).substr(path.rfind(L'\\') + 1)).c_str(), built.wYear, built.wMonth, built.wDay, built.wHour,
-                         built.wMinute, built.wSecond);
+    journal.line("%04d-%02d-%02d. %s of %04d-%02d-%02d %02d:%02d:%02d", now.wYear, now.wMonth, now.wDay,
+                 utf8(std::wstring_view(path).substr(path.rfind(L'\\') + 1)).c_str(), built.wYear, built.wMonth, built.wDay, built.wHour,
+                 built.wMinute, built.wSecond);
+}
+
+std::string joined(const std::vector<std::string>& names) {
+    std::string all;
+    for (const std::string& name : names) all += (all.empty() ? "" : ", ") + name;
+    return all;
 }
 
 void tellFound(long long ms, const std::string& exeVersion) {
     const Addresses& found = plugin->found;
-    std::string places, missing;
+    std::string places;
     for (size_t i = 0; i < found.rva.size(); ++i) {
         char one[48];
         std::snprintf(one, sizeof one, " %s %X", nameOf(static_cast<Site>(i)), found.rva[i]);
         if (found.rva[i]) places += one;
     }
-    for (const std::string& name : found.missing) missing += (missing.empty() ? "" : ", ") + name;
     plugin->journal.line("Searched the exe for %lld ms. Found:%s", ms, places.empty() ? " nothing" : places.c_str());
-    if (!missing.empty()) {
-        plugin->journal.line("Not found: %s", missing.c_str());
-        plugin->journal.line("%s", whyMissing(exeVersion).c_str());
+    if (!found.fromFile.empty())
+        plugin->journal.line("Changed by another mod: %s. Taken from the game's file instead", joined(found.fromFile).c_str());
+    if (!found.missing.empty()) {
+        plugin->journal.line("Not found: %s", joined(found.missing).c_str());
+        plugin->journal.line("%s", whyMissing(exeVersion, found.file).c_str());
     }
     if (!found.usable) return plugin->journal.line("Nothing is changed: the game runs as without the mod");
     std::string on, off;
@@ -328,18 +337,26 @@ void tellFound(long long ms, const std::string& exeVersion) {
 
 bool startPlugin(const std::wstring& journalDir) {
     if (plugin) return false;   // once in the life of this module
+    const std::wstring exeFile = fileOf(nullptr);
+    const std::string exeVersion = versionOf(exeFile);
+    Journal& journal = *new Journal;        // stays as long as Plugin
+    journal.open(journalDir, exeVersion);   // before anything that can go wrong; the mod works without a journal too
+    tellBuild(journal);
+
     auto* const exe = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     const auto start = std::chrono::steady_clock::now();
     const Image image = moduleImage(exe);
-    Addresses found = resolve(image);
+    Addresses found = resolve(image, [&](std::vector<uint8_t>& storage, Image& file) { return fileImage(exeFile.c_str(), storage, file); });
     const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
 
-    plugin = new Plugin(exe, image, std::move(found));
-    const std::string exeVersion = versionOf(fileOf(nullptr));
-    plugin->journal.open(journalDir, exeVersion);   // the mod works without a journal too
-    tellBuild();
+    plugin = new Plugin(journal, exe, image, std::move(found));
     tellFound(took.count(), exeVersion);
-    if (!plugin->found.usable || !setHooks(exe)) return false;
+    if (!plugin->found.usable) return false;
+    if (oldCopy()) {   // it has come while this one was searching. One that comes later finds our hooks, and turns itself off
+        journal.line("Nothing is changed: 1.0.0 of this mod is in the game too. Remove it: only one copy can work");
+        return false;
+    }
+    if (!setHooks(exe)) return false;
     plugin->journal.line("The hooks are set");
     return true;
 }
