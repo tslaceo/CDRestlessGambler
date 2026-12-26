@@ -32,7 +32,7 @@ namespace rg {
 
 namespace {
 
-// ---- The functions of the game that are hooked, see Site
+// ---- The functions of the game that are hooked, see Site. Where a hook has nothing more to do it leaves by a jump, see takeOrPass
 
 struct MarkupReader {   // a file in memory
     void* functions;
@@ -132,12 +132,12 @@ std::string patched(std::string_view file, MarkupKind kind) noexcept {   // empt
     return {};
 }
 
-bool onParseMarkup(void* document, MarkupReader* reader) {
-    if (!plugin->active || !reader->data || !reader->size) return original.parseMarkup(document, reader);
+std::optional<bool> onParseMarkup(void* document, MarkupReader* reader) {   // nullopt: the file is left alone, see takeOrPass
+    if (!plugin->active || !reader->data || !reader->size) return {};
     const std::string_view file(reader->data, reader->size);
     const MarkupKind kind = markupKind(file);
     const std::string changed = patched(file, kind);
-    if (changed.empty()) return original.parseMarkup(document, reader);
+    if (changed.empty()) return {};
     reader->data = changed.data();   // the game copies what it needs
     reader->size = static_cast<uint32_t>(changed.size());
     const bool good = original.parseMarkup(document, reader);
@@ -157,10 +157,10 @@ std::string withOurStyles(const CssText& css) noexcept {   // empty: leave the t
     }
 }
 
-bool onCompileCss(CssText* css, const char* path, void* result, void* zero) {
-    if (!plugin->active || !css->text || !css->size || !path || !isCommonCss(path)) return original.compileCss(css, path, result, zero);
+std::optional<bool> onCompileCss(CssText* css, const char* path, void* result, void* zero) {
+    if (!plugin->active || !css->text || !css->size || !path || !isCommonCss(path)) return {};
     std::string text = withOurStyles(*css);
-    if (text.empty()) return original.compileCss(css, path, result, zero);
+    if (text.empty()) return {};
     const CssText was = *css;
     css->text = text.data();
     css->size = static_cast<uint32_t>(text.size());
@@ -178,7 +178,7 @@ const char* textOf(GameText** text) { return text && *text && (*text)->text ? (*
 
 void onAddRow(void* screen, uint16_t* game, GameText** action, GameText** label, uint64_t off, uint64_t price, uint64_t zero) {
     const uint16_t id = *game;
-    if (id != plugin->ui.gameId(screen)) return original.addRow(screen, game, action, label, off, price, zero);
+    if (id != plugin->ui.gameId(screen)) [[clang::musttail]] return original.addRow(screen, game, action, label, off, price, zero);
     guarded([&](Session& s) { s.beforeRow(screen, id, textOf(action), textOf(label), here()); });
     const uint32_t before = RealUi::rowCount(screen);
     original.addRow(screen, game, action, label, off, price, zero);
@@ -198,7 +198,7 @@ void onRowsMessage(void* screen, uint16_t* game, void* c, void* d) {
 
 void onPress(void* table, uint32_t action) {
     guarded([&](Session& s) { s.pressed(table, action, here()); });
-    original.press(table, action);
+    [[clang::musttail]] return original.press(table, action);
 }
 
 bool onUpdateTable(void* table, float seconds) {
@@ -210,7 +210,7 @@ bool onUpdateTable(void* table, float seconds) {
 
 uintptr_t onShowStick(void* allScreens, uint16_t* game, uint32_t order, uint32_t index, const uint8_t* stick, void* text) {
     guarded([&](Session& s) { s.stickShown(*game, order, index, stick, here()); });
-    return original.showStick(allScreens, game, order, index, stick, text);
+    [[clang::musttail]] return original.showStick(allScreens, game, order, index, stick, text);
 }
 
 // ---- Start and stop
@@ -224,8 +224,8 @@ template <class F>
 Hook hook(Site site, F ours, F* original) { return {site, reinterpret_cast<void*>(ours), reinterpret_cast<void**>(original)}; }
 
 const Hook kHooks[] = {
-    hook<ParseMarkupFn>(Site::ParseMarkup, onParseMarkup, &original.parseMarkup),
-    hook<CompileCssFn>(Site::CompileCss, onCompileCss, &original.compileCss),
+    hook<ParseMarkupFn>(Site::ParseMarkup, takeOrPass<onParseMarkup, &original.parseMarkup>, &original.parseMarkup),
+    hook<CompileCssFn>(Site::CompileCss, takeOrPass<onCompileCss, &original.compileCss>, &original.compileCss),
     hook<AddRowFn>(Site::AddRow, onAddRow, &original.addRow),
     hook<RowsMessageFn>(Site::ClearRows, onRowsMessage<&Originals::clearRows>, &original.clearRows),
     hook<RowsMessageFn>(Site::PhaseCards, onRowsMessage<&Originals::phaseCards>, &original.phaseCards),

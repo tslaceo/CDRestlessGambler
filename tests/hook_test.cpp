@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "game/hook.h"
@@ -79,13 +81,13 @@ struct LikeSetText : Code {
 // The first bytes of the game's ParseMarkup, up to the call at +1E and the call itself.
 struct LikeParseMarkup : Code {
     static constexpr size_t kCall = 0x1E, kAfter = 0x23;
-    LikeParseMarkup() {
+    explicit LikeParseMarkup(Function rest = &body) {
         far64(page + 0x100, &inner);
         uint8_t* at = put(page, {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x41, 0x56,
                                  0x41, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x4C, 0x8B, 0xFA, 0x48, 0x8B, 0xF1});
         CHECK_EQ(at - page, kCall);
         at = near32(at, {0xE8}, page + 0x100);
-        at = call(put(at, {0x48, 0x8B, 0xCE, 0x49, 0x8B, 0xD7}), &body);   // with the arguments it was given
+        at = call(put(at, {0x48, 0x8B, 0xCE, 0x49, 0x8B, 0xD7}), rest);   // with the arguments it was given
         put(at, {0x48, 0x8B, 0x5C, 0x24, 0x48, 0x48, 0x8B, 0x6C, 0x24, 0x50, 0x48, 0x8B, 0x74, 0x24, 0x58, 0x48, 0x83, 0xC4, 0x20,
                  0x41, 0x5F, 0x41, 0x5E, 0x5F, 0xC3});
         whole = start();
@@ -100,7 +102,9 @@ void keepStart(Code& code, size_t size) {
     pastForeign = reinterpret_cast<Function>(kept);
 }
 
-const char* hook(Code& code) { return rg::createHook(code.page, reinterpret_cast<void*>(&ours), reinterpret_cast<void**>(&pastOurs)); }
+const char* hook(Code& code, Function by = &ours) {
+    return rg::createHook(code.page, reinterpret_cast<void*>(by), reinterpret_cast<void**>(&pastOurs));
+}
 
 // `before`: who is called before we come. Afterwards the same ones have to be called after us.
 // `left`: who is called when the other mod takes its patch away first.
@@ -133,6 +137,29 @@ void hookOnTop(Code& code, const std::string& before, const std::string& left) {
     std::copy(code.whole.begin() + first, code.whole.begin() + last, code.page + first);
     calls(left);
     CHECK_EQ(MH_Uninitialize(), MH_OK);
+}
+
+// Some mods look at the return address and do their work only when the game itself calls.
+const void* gameReturn = nullptr;
+uint64_t foreignForGame(uint64_t a, uint64_t b) {
+    if (__builtin_return_address(0) == gameReturn) trace += "foreign ";
+    return pastForeign(a, b);
+}
+// The second argument points to the text of a file, as in ParseMarkup.
+uint64_t readFile(uint64_t a, uint64_t file) {
+    trace += *reinterpret_cast<std::string_view*>(file);
+    return a * 10;
+}
+std::optional<uint64_t> takeOurFile(uint64_t a, uint64_t file) {
+    std::string_view& text = *reinterpret_cast<std::string_view*>(file);
+    if (text != "our file") return {};
+    const std::string_view was = text;
+    const std::string changed = std::string(text) + " and rows";
+    trace += "ours ";
+    text = changed;
+    const uint64_t result = pastOurs(a, file);
+    text = was;
+    return result + 1;
 }
 
 }  // namespace
@@ -177,6 +204,37 @@ TEST(on_a_jump_at_the_start_and_a_patch_in_the_middle) {
     far64(call(call(inside, &foreignInside), &inner), code.page + LikeParseMarkup::kAfter);
     near32(code.page + LikeParseMarkup::kCall, {0xE9}, inside);
     hookOnTop(code, "foreign foreign inner game ", "inner game ");
+}
+
+TEST(a_call_we_do_not_take_comes_from_the_game) {
+    LikeParseMarkup code(&readFile);
+    keepStart(code, 15);
+    put(far64(code.page, &foreignForGame), {0x90});
+    uint8_t* const loader = code.page + 0x200;   // the game's function with the only call of this one
+    uint8_t* const after = near32(put(loader, {0x48, 0x83, 0xEC, 0x28}), {0xE8}, code.page);
+    put(after, {0x48, 0x83, 0xC4, 0x28, 0xC3});
+    gameReturn = after;
+
+    std::string_view file;
+    const auto load = [&](std::string_view text) {
+        trace.clear();
+        file = text;
+        return reinterpret_cast<Function>(loader)(3, reinterpret_cast<uint64_t>(&file));
+    };
+    CHECK_EQ(load("a file"), 30);
+    CHECK_EQ(trace, "foreign inner a file");
+    if (!CHECK_EQ(MH_Initialize(), MH_OK)) return;
+    CHECK_EQ(hook(code, rg::takeOrPass<takeOurFile, &pastOurs>), nullptr);
+    CHECK_EQ(MH_EnableHook(code.page), MH_OK);
+
+    CHECK_EQ(load("a file"), 30);
+    CHECK_EQ(trace, "foreign inner a file");   // as without us
+    CHECK_EQ(file, "a file");
+
+    CHECK_EQ(load("our file"), 31);
+    CHECK_EQ(trace, "ours inner our file and rows");   // this call is ours, and the other mod sees that
+    CHECK_EQ(file, "our file");
+    CHECK_EQ(MH_Uninitialize(), MH_OK);
 }
 
 // The other mod waits for the exception at this very address. MinHook would move the breakpoint to its own memory, where nobody expects

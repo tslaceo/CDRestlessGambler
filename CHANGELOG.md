@@ -1,5 +1,12 @@
 # Restless Gambler - Changelog
 
+## 1.1.1
+
+For the same version of the game, 2.07.03.
+
+- Works beside Outfit Manager: its Outfits tab no longer disappears from the gear wheel. Other mods that change the
+  game's interface in the same way should get along with this one better too.
+
 ## 1.1.0
 
 For the same version of the game, 2.07.03.

@@ -50,6 +50,9 @@ $(OBJ)/%.cpp.o: %.cpp scripts/rules.mk
 	mkdir -p $(@D)
 	$(BIN)/x86_64-w64-mingw32-clang++.exe $(CXXFLAGS) -MMD -MP -c $< -o $@
 
+# Here the optimizer must not make a jump of an ordinary call: the test is that takeOrPass leaves by a jump without its help.
+$(OBJ)/tests/hook_test.cpp.o: CXXFLAGS += -fno-optimize-sibling-calls
+
 $(OBJ)/minhook/%.o: $(HOOK)/src/%.c
 	mkdir -p $(@D)
 	$(BIN)/x86_64-w64-mingw32-clang.exe -O2 -I$(HOOK)/include -c $< -o $@
