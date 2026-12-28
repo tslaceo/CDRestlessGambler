@@ -1,5 +1,12 @@
 # Restless Gambler - Changelog
 
+## 1.2.1
+
+For the same version of the game, 2.07.03.
+
+- Improved mod compatibility, now does not conflict with Map Overlays Framework: the satellite map no longer disappears.
+  This mod now makes its changes three seconds after it is loaded, when the other mods have made theirs.
+
 ## 1.2.0
 
 For the same version of the game, 2.07.03.

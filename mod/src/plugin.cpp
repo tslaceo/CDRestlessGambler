@@ -246,6 +246,11 @@ const Hook kHooks[] = {
     hook<ShowStickFn>(Site::ShowStick, onShowStick, &original.showStick),
 };
 
+// Other mods look for their places while the game starts. Some remember the first bytes there, prepare, and give up if the bytes have
+// changed by then: our jump in ParseMarkup took the map away from Map Overlays Framework. So they go first, and our hooks go on top.
+// There is time: the game reads its key map 7 seconds after the start or later, its styles and screens after 11.
+constexpr DWORD kOthersFirst = 3000;   // milliseconds
+
 // All or none. What only one game needs may be missing: that game is off then.
 bool setHooks(uint8_t* exe) {
     const auto failed = [](const char* what, const char* why) {
@@ -375,7 +380,8 @@ bool startPlugin(const std::wstring& dir) {
     plugin = new Plugin(journal, settings, exe, image, std::move(found));
     tellFound(took.count(), exeVersion);
     if (!plugin->found.usable) return false;
-    if (oldCopy()) {   // it has come while this one was searching. One that comes later finds our hooks, and turns itself off
+    Sleep(kOthersFirst);
+    if (oldCopy()) {   // it has come while this one was waiting. One that comes later finds our hooks, and turns itself off
         journal.line("Nothing is changed: 1.0.0 of this mod is in the game too. Remove it: only one copy can work");
         return false;
     }
