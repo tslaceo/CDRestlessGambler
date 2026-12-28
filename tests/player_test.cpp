@@ -10,6 +10,7 @@
 #include "check.h"
 #include "fake_table.h"
 #include "fake_ui.h"
+#include "game/key_map.h"
 #include "scratch.h"
 #include "session.h"
 #include "table/codes.h"
@@ -641,7 +642,7 @@ TEST(through_the_session) {
     w.t.actions({check, fold});
     w.run(32);
     CHECK_EQ(lit(w.view), "Check 100%");
-    w.key("CardMiniGamePressLT");
+    w.key(kOwnAction);
     w.run(1600);
     CHECK(w.presses == std::vector{check.action});
     CHECK_EQ(lit(w.view), "");
@@ -670,7 +671,7 @@ TEST(a_silence_does_not_cost_the_round) {
         w.turn({});
         w.t.sit(2, 15000, 70).sit(3, 15000, 70).money(0, 15000).stakes(400, 400);
         w.run(500);
-        w.key("CardMiniGamePressLT");
+        w.key(kOwnAction);
         w.t.phase(Phase::Deal).pot(1200).bet(0, 400, NoMove).bet(2, 400, NoMove).bet(3, 400, NoMove).first(2);
         w.t.money(0, 14600).money(2, 14600).money(3, 14600);
         begins(5100);

@@ -1,5 +1,14 @@
 # Restless Gambler - Changelog
 
+## 1.2.0
+
+For the same version of the game, 2.07.03.
+
+- Autoplay is on D-pad down (F on the keyboard) instead of L2 / S. Those two belong to Deceiver's Fedora, and using the
+  hat at the table turned autoplay on.
+- A settings file, `RestlessGambler.ini` in `bin64`: choose another button for autoplay, or remove autoplay. The mod
+  creates the file when the game starts and never overwrites it.
+
 ## 1.1.1
 
 For the same version of the game, 2.07.03.

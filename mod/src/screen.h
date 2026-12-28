@@ -21,6 +21,7 @@ struct GameUi {
     // How many players the screen lists. 0: the game has taken the list away, and with it "View Hands", its row that is always there.
     virtual uint32_t playersShown(void* view) = 0;
     virtual void clearRows(void* view) = 0;   // removes all of them, ours too; rowsGone() is not called for it
+    virtual const char* autoplayAction() = 0;   // for our row at the next table; null: autoplay is removed, there is no such row
 };
 
 enum class Language : uint8_t { English, Russian, Korean };   // of our row; English stands for all the others too
@@ -50,11 +51,14 @@ public:
     uint16_t gameId() const;                // 0: no table
     // The game shows no keys at all, as in the scene after an accusation. Our row is not there either, so its key must do nothing.
     bool hidden() const;
+    // What our row at this table does when its key is pressed. It stays the same as long as the row can be on the screen. Null: there is
+    // no row, and no key turns autoplay on.
+    const char* autoplayAction() const;
 
 private:
     bool marked(void* view);
     bool ours(void* view);
-    void take(void* view);
+    void take(void* view, bool empty);
     void changed();
     void hear(const char* label);
     void addOwnRow();
@@ -70,6 +74,8 @@ private:
     uint64_t now_ = 0, since_ = 0;
     bool fresh_ = false;   // the rows changed after the last frame
 
+    const char* action_ = nullptr;   // of our row
+    bool chosen_ = false;            // action_ is set
     bool autoplay_ = false;
     bool ownRowDue_ = false;    // the game removed the rows, ours has to come back
     bool justGone_ = false;     // they were removed after the last frame

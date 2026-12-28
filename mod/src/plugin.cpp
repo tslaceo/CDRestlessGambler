@@ -25,7 +25,9 @@
 #include "game/image.h"
 #include "game/markup.h"
 #include "journal.h"
+#include "own_key.h"
 #include "session.h"
+#include "settings_file.h"
 #include "words.h"
 
 namespace rg {
@@ -54,6 +56,7 @@ using ShowStickFn = uintptr_t (*)(void* allScreens, uint16_t* game, uint32_t ord
 struct Originals {
     ParseMarkupFn parseMarkup;
     CompileCssFn compileCss;
+    ParseXmlFn parseXml;
     AddRowFn addRow;
     RowsMessageFn clearRows, phaseCards, phaseDice;
     PressFn press;
@@ -67,13 +70,15 @@ struct Plugin {
     Journal& journal;
     Addresses found;
     RttiNames names;
+    OwnKey key;
     RealUi ui;
     Session session;
     std::atomic<bool> active = false;
     std::atomic<bool> toldCss = false;
 
-    Plugin(Journal& opened, uint8_t* exe, const Image& image, Addresses addresses)
-        : journal(opened), found(std::move(addresses)), names(image), ui(exe, found), session(ui, ui, names, journal) {}
+    Plugin(Journal& opened, const Settings& settings, uint8_t* exe, const Image& image, Addresses addresses)
+        : journal(opened), found(std::move(addresses)), names(image), key(settings, journal), ui(exe, found, key),
+          session(ui, ui, names, journal) {}
 };
 // Never freed: a thread of the game may still be inside a hook when the mod stops or the game exits.
 Plugin* plugin = nullptr;
@@ -172,6 +177,12 @@ std::optional<bool> onCompileCss(CssText* css, const char* path, void* result, v
     return good;
 }
 
+// The game reads its key map long before the first table. All its other .xml files come here too, maybe on several threads.
+std::optional<void*> onParseXml(void* document, void* result, XmlText* xml, uint8_t flags, void* error) {
+    if (!plugin->active) return {};
+    return plugin->key.parse(original.parseXml, document, result, xml, flags, error);
+}
+
 // ---- The interface's messages. Every one goes to the screens of all mini-games, with the id of the game it is for.
 
 const char* textOf(GameText** text) { return text && *text && (*text)->text ? (*text)->text : ""; }
@@ -262,6 +273,17 @@ bool setHooks(uint8_t* exe) {
     return true;
 }
 
+// Apart from the others: without this one only autoplay has another key.
+void hookKeyMap(uint8_t* exe) {
+    const uint32_t rva = plugin->found.rva[static_cast<size_t>(Site::ParseXml)];
+    if (!rva) return plugin->key.missing("the place where the game reads its key map was not found");
+    const ParseXmlFn ours = takeOrPass<onParseXml, &original.parseXml>;
+    const char* why = createHook(exe + rva, reinterpret_cast<void*>(ours), reinterpret_cast<void**>(&original.parseXml));
+    if (!why)
+        if (const MH_STATUS status = MH_EnableHook(exe + rva); status != MH_OK) why = MH_StatusToString(status);
+    if (why) plugin->key.missing(why);
+}
+
 std::wstring fileOf(HMODULE module) {
     std::wstring path(32768, L'\0');   // room for the longest path Windows has
     path.resize(GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())));
@@ -335,13 +357,14 @@ void tellFound(long long ms, const std::string& exeVersion) {
 
 }  // namespace
 
-bool startPlugin(const std::wstring& journalDir) {
+bool startPlugin(const std::wstring& dir) {
     if (plugin) return false;   // once in the life of this module
     const std::wstring exeFile = fileOf(nullptr);
     const std::string exeVersion = versionOf(exeFile);
     Journal& journal = *new Journal;        // stays as long as Plugin
-    journal.open(journalDir, exeVersion);   // before anything that can go wrong; the mod works without a journal too
+    journal.open(dir, exeVersion);   // before anything that can go wrong; the mod works without a journal too
     tellBuild(journal);
+    const Settings settings = loadSettings(dir, journal);
 
     auto* const exe = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
     const auto start = std::chrono::steady_clock::now();
@@ -349,7 +372,7 @@ bool startPlugin(const std::wstring& journalDir) {
     Addresses found = resolve(image, [&](std::vector<uint8_t>& storage, Image& file) { return fileImage(exeFile.c_str(), storage, file); });
     const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
 
-    plugin = new Plugin(journal, exe, image, std::move(found));
+    plugin = new Plugin(journal, settings, exe, image, std::move(found));
     tellFound(took.count(), exeVersion);
     if (!plugin->found.usable) return false;
     if (oldCopy()) {   // it has come while this one was searching. One that comes later finds our hooks, and turns itself off
@@ -357,6 +380,7 @@ bool startPlugin(const std::wstring& journalDir) {
         return false;
     }
     if (!setHooks(exe)) return false;
+    if (settings.autoplay) hookKeyMap(exe);
     plugin->journal.line("The hooks are set");
     return true;
 }

@@ -1,5 +1,6 @@
 // The development build, RestlessGambler-dev.dll: a loader calls Start and Stop, so that a new build can replace the old one while the
-// game runs. The journal goes to the folder in the environment variable RG_JOURNAL_DIR, or else next to this file.
+// game runs. The journal and the settings are in the folder in the environment variable RG_JOURNAL_DIR, or else next to this file.
+// If the game has read its key map by then, autoplay is on S / L2.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 

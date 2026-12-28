@@ -1,6 +1,6 @@
 // Checks the patterns on an exe file, for example after a game update; the game is not run and nothing is changed.
 //   check_exe.exe <CrimsonDesert.exe>
-// Returns 0 if every game works, 1 if some do not, 2 if the mod cannot be used with this exe.
+// Returns 0 if everything works, 1 if a game does not or autoplay can have no key of its own, 2 if the mod cannot be used with this exe.
 #include <windows.h>
 
 #include <chrono>
@@ -58,5 +58,7 @@ int wmain(int argc, wchar_t** argv) {
     if (!found.usable) std::printf("NOT USABLE\n");
     else if (without.empty()) std::printf("all games\n");
     else std::printf("without: %s\n", without.c_str());
-    return !found.usable ? 2 : without.empty() ? 0 : 1;
+    const bool ownKey = found.rva[static_cast<size_t>(Site::ParseXml)] != 0;
+    if (found.usable && !ownKey) std::printf("autoplay stays on S / L2: ParseXml was not found\n");
+    return !found.usable ? 2 : without.empty() && ownKey ? 0 : 1;
 }

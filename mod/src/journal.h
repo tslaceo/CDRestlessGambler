@@ -13,8 +13,9 @@ public:
     Journal& operator=(const Journal&) = delete;
 
     bool open(const std::wstring& dir, std::string_view exeVersion);   // false: no file, and line() does nothing
-    // One event, from any thread. Windows has it when the call returns, so a crash of the game loses nothing.
-    void line(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
+    // One event, from any thread, also in the middle of the game's code. Windows has it when the call returns, so a crash of the game
+    // loses nothing. Without memory the line is lost.
+    void line(const char* fmt, ...) noexcept __attribute__((format(printf, 2, 3)));
 
 private:
     void write(std::string text);

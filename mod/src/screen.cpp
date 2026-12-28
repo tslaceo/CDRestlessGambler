@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <iterator>
+#include <string_view>
 
 namespace rg {
 
@@ -61,7 +62,7 @@ void Screen::rowsGone(void* view) {
         if (view == view_) forget();
         return;
     }
-    take(view);
+    take(view, true);
     lit_ = ownRow_ = nullptr;
     ownRowDue_ = justGone_ = true;
     // The next row with this key may be Kliff's own cheating or an honest opponent: only the caller can tell.
@@ -82,8 +83,8 @@ void Screen::beforeRow(void* view, const char* action, const char* label) {
 void Screen::rowAdded(void* view, const char* action, const char* label, bool off) {
     if (!ours(view)) return;
     const bool turn = std::ranges::find(rows_, Key::Check, &Row::key) != rows_.end();
+    if (action_ && orEmpty(action) == std::string_view(action_)) return;   // our own row, if the plugin reports it too
     const Key key = keyOf(orEmpty(action), turn);
-    if (key == Key::Autoplay) return;   // our own row, if the plugin reports it too
     void* const widget = ui_.lastRow(view);
     wipe(widget);
     rows_.push_back({key, off, widget, orEmpty(action), orEmpty(label)});
@@ -125,12 +126,15 @@ bool Screen::marked(void* view) {
 bool Screen::ours(void* view) {
     if (view_ && view == view_) return true;
     if (!marked(view)) return false;
-    take(view);
+    take(view, false);
     return true;
 }
 
-void Screen::take(void* view) {
+// `empty`: the game has just removed the rows. Otherwise a row of ours may still be there, and its action has to stay ours.
+void Screen::take(void* view, bool empty) {
     if (view_ && view != view_) forget();   // another table
+    if (!chosen_ || (!view_ && empty)) action_ = ui_.autoplayAction();
+    chosen_ = true;
     view_ = view;
     game_ = ui_.gameId(view);
 }
@@ -155,7 +159,8 @@ void Screen::hear(const char* label) {
 
 void Screen::addOwnRow() {
     ownRowDue_ = false;
-    ui_.addRow(view_, actionOf(Key::Autoplay), labelOf(language_, autoplay_));
+    if (!action_) return;
+    ui_.addRow(view_, action_, labelOf(language_, autoplay_));
     ownRow_ = ui_.lastRow(view_);
     wipe(ownRow_);
 }
@@ -223,6 +228,7 @@ const std::vector<Row>& Screen::rows() const { return rows_; }
 unsigned Screen::stamp() const { return stamp_; }
 uint64_t Screen::since() const { return since_; }
 uint16_t Screen::gameId() const { return game_; }
+const char* Screen::autoplayAction() const { return action_; }
 bool Screen::hidden() const { return view_ && rows_.empty() && !ui_.playersShown(view_); }
 
 }  // namespace rg

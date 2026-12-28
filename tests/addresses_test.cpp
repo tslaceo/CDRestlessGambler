@@ -24,7 +24,7 @@ namespace {
 
 // Every site at 0x1000 + 0x400 * its number; the code that leads to it, if there is any, 0x200 further. Then the guards.
 struct FakeExe {
-    static constexpr uint32_t kRemoveRows = 0x800, kGuards = 0x5000, kSpare = 0x7000, kData = 0x8000, kSize = 0x9000;
+    static constexpr uint32_t kRemoveRows = 0x800, kGuards = 0x5400, kSpare = 0x7000, kData = 0x8000, kSize = 0x9000;
     std::vector<uint8_t> bytes = std::vector<uint8_t>(kSize, 0xCC);
 
     FakeExe() {
@@ -97,6 +97,8 @@ TEST(rules_and_names_follow_the_sites) {
     CHECK_EQ(nameOf(Site::ParseMarkup), "ParseMarkup");
     CHECK_EQ(nameOf(Site::UpdateTable), "UpdateTable");
     CHECK_EQ(nameOf(Site::ActionId), "ActionId");
+    CHECK_EQ(nameOf(Site::ParseXml), "ParseXml");
+    CHECK(FakeExe::at(Site::Count) <= FakeExe::kGuards);   // the fake exe has room for them
 }
 
 TEST(every_site_is_found_once) {
@@ -142,7 +144,7 @@ TEST(a_copy_in_the_data_does_not_count) {
 
 TEST(a_common_site_is_needed_by_all_games) {
     for (const Rule& rule : rules()) {
-        if (rule.site == Site::PhaseCards || rule.site == Site::PhaseDice || rule.site == Site::ShowStick) continue;
+        if (rule.site == Site::PhaseCards || rule.site == Site::PhaseDice || rule.site == Site::ShowStick || rule.site == Site::ParseXml) continue;
         FakeExe exe;
         exe.wipe(FakeExe::at(rule.site));
         const Addresses found = exe.resolved();
@@ -166,6 +168,7 @@ TEST(a_site_of_one_game_turns_off_that_game) {
     CHECK_EQ(without(Site::PhaseDice), kAll & ~kDice);
     CHECK_EQ(without(Site::PhaseCards), kDice);
     CHECK_EQ(without(Site::ShowStick), kAll & ~kFiveCard);
+    CHECK_EQ(without(Site::ParseXml), kAll);   // it is told as missing, and that is all
 }
 
 TEST(without_any_game_there_is_nothing_to_do) {
@@ -294,6 +297,25 @@ TEST(patched_phases_hide_clear_rows_too) {
     CHECK(found.fromFile == Names{"ClearRows", "PhaseCards", "PhaseDice"});
 }
 
+TEST(the_parser_of_xml_is_never_missed_by_a_game) {
+    TwoExes exes;
+    exes.memory.jump(FakeExe::at(Site::ParseXml));   // another mod has hooked it
+    Addresses found = exes.resolved();
+    CHECK(allFound(found));
+    CHECK(found.fromFile == Names{"ParseXml"});
+    exes.file.wipe(FakeExe::at(Site::ParseXml));   // an update has changed it
+    found = exes.resolved();
+    CHECK_EQ(found.file, FileSearch::Done);
+    CHECK(found.missing == Names{"ParseXml"});
+    CHECK_EQ(found.rva[static_cast<size_t>(Site::ParseXml)], 0);
+    CHECK(found.usable);
+    CHECK_EQ(found.games, kAll);
+    exes.memory.wipe(FakeExe::at(Site::PhaseDice));   // the same with another place in the file
+    found = exes.resolved();
+    CHECK(found.missing == Names{"ParseXml"});
+    CHECK_EQ(found.games, kAll);
+}
+
 TEST(what_the_file_does_not_have_either_stays_missing) {   // an update has changed the dice, another mod ParseMarkup
     TwoExes exes;
     for (FakeExe* exe : {&exes.memory, &exes.file}) exe->wipe(FakeExe::at(Site::PhaseDice));
@@ -405,6 +427,7 @@ static constexpr std::pair<Site, uint32_t> kKnown[] = {
     {Site::PhaseCards, 0x12D1300},  {Site::PhaseDice, 0x12D13E0},  {Site::Press, 0x8C7FB0},        {Site::UpdateTable, 0x8C7D20},
     {Site::ShowStick, 0x8D6590},    {Site::FindElement, 0x424BCB0}, {Site::SetText, 0x4407290},    {Site::AddClass, 0x3AA1A80},
     {Site::RemoveClass, 0x3AA1AD0}, {Site::ClassId, 0x1595F80},    {Site::SetRowLabel, 0xEFC020}, {Site::ActionId, 0x3292E30},
+    {Site::ParseXml, 0x1708FF0},
 };
 
 // The guards there, and for each function or guard the offsets in its code that the mod relies on: where they stand, what they are.
@@ -424,6 +447,7 @@ static const Held kHeldBySites[] = {
     {"UpdateTable", kAll, 0, {{0x8C7D9B, 0xEC}}},
     {"ShowStick", kFiveCard, 0, {{0x8D6623, 0x1}, {0x8D662A, 0x2}, {0x8D6631, 0x3}}},
     {"FindElement", kAll, 0, {{0x424BCDB, 0x8}, {0x424BCE8, 0x8}, {0x424BD01, 0x19}}},
+    {"ParseXml", 0, 0, {{0x170911B, 0x0}, {0x1709131, 0x38}, {0x1709135, 0x70}, {0x1709172, 0x70}}},
 };
 static const Held kHeldByGuards[] = {
     {"key guide fields (a new row)", kAll, 0x12BF582, {{0x12BF587, 0x90}, {0x12BF5AB, 0x88}, {0x12BF603, 0x80}, {0x12BF619, 0x180},

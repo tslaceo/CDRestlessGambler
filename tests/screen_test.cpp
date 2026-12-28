@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "fake_ui.h"
+#include "game/key_map.h"
 
 #include <windows.h>   // after check.h: it defines "near" and "far"
 
@@ -20,7 +21,7 @@ struct Desk {   // a Duo table's screen with nothing on it yet
 };
 
 std::string keys(const Screen& screen) {
-    static const char* const names[] = {"None", "Check", "Call", "Raise", "Half", "AllIn", "Fold", "Start", "Back", "Accuse", "Autoplay", "Other"};
+    static const char* const names[] = {"None", "Check", "Call", "Raise", "Half", "AllIn", "Fold", "Start", "Back", "Accuse", "Other"};
     std::string all;
     for (const Row& row : screen.rows()) all += (all.empty() ? "" : " ") + std::string(names[static_cast<int>(row.key)]) + (row.off ? "-" : "");
     return all;
@@ -206,7 +207,73 @@ TEST(our_row_is_first_on_a_turn) {
     d.ui.turn(d.duo);
     d.screen.frame(16);
     CHECK_EQ(see(d.duo), "Autoplay, Check, All-in, Half-Pot, Raise, Call (off), Fold");
-    CHECK_EQ(d.duo.rows[0]->action, "CardMiniGamePressLT");
+    CHECK_EQ(d.duo.rows[0]->action, kOwnAction);
+}
+
+// The game may read its key map while a table is open, or read it again. A row on the screen and the key that Session listens for stay one.
+TEST(our_row_keeps_its_action_at_a_table) {
+    Desk d;
+    d.ui.ownAction = kHatAction;
+    CHECK(!d.screen.autoplayAction());   // no row yet, so no key either
+    d.ui.clear(d.duo);
+    d.ui.ownAction = kOwnAction;
+    for (int round = 0; round < 3; ++round) {
+        d.ui.turn(d.duo);
+        CHECK_EQ(d.duo.rows[0]->action, kHatAction);
+        CHECK_EQ(d.screen.autoplayAction(), kHatAction);
+        d.ui.clear(d.duo);
+        frames(d, 1000, 1160);
+        CHECK_EQ(d.duo.rows[0]->action, kHatAction);
+        d.ui.clear(d.duo);
+    }
+    d.ui.turn(d.duo);
+    d.screen.forget();   // the row is still there: its key stays ours
+    d.ui.row(d.duo, "CardMiniGameButtonLB", "View Hands");
+    CHECK_EQ(d.duo.rows[0]->action, kHatAction);
+    CHECK_EQ(d.screen.autoplayAction(), kHatAction);
+
+    FakeView& next = d.ui.view(0x0016);
+    d.ui.clear(next);
+    d.ui.turn(next);
+    CHECK_EQ(next.rows[0]->action, kOwnAction);
+    CHECK_EQ(d.screen.autoplayAction(), kOwnAction);
+    d.ui.ownAction = kHatAction;
+    d.screen.forget();
+    CHECK_EQ(d.screen.autoplayAction(), kOwnAction);
+    d.ui.clear(next);   // the same screen, but a new table, and no row of ours is left on it
+    d.ui.turn(next);
+    CHECK_EQ(next.rows[0]->action, kHatAction);
+    CHECK_EQ(d.screen.autoplayAction(), kHatAction);
+}
+
+TEST(no_row_when_autoplay_is_removed) {
+    Desk d;
+    d.ui.ownAction = nullptr;
+    d.ui.clear(d.duo);
+    frames(d, 1000, 1160);
+    CHECK_EQ(see(d.duo), "");
+    d.ui.ready(d.duo);
+    frames(d, 1176, 1400);
+    CHECK_EQ(see(d.duo), "Start, Back");
+    d.ui.clear(d.duo);
+    d.duo.players = 0;   // the scene after an accusation, and back
+    frames(d, 1416, 1600);
+    d.duo.players = 2;
+    frames(d, 1616, 1900);
+    d.ui.turn(d.duo);
+    d.screen.light(Key::Raise, 33);
+    frames(d, 1916, 2100);
+    CHECK_EQ(see(d.duo), "Check, All-in, Half-Pot, Raise [rg-lit rg-raise 33%], Call (off), Fold");
+    CHECK_EQ(d.ui.count("addRow") + d.ui.count("relabel") + d.ui.count("clearRows"), 0);
+    CHECK(!d.screen.autoplayAction());
+}
+
+TEST(a_row_of_the_hat_is_the_games) {
+    Desk d;
+    d.ui.clear(d.duo);
+    d.ui.row(d.duo, kHatAction, "Look");
+    CHECK_EQ(see(d.duo), "Autoplay, Look");
+    CHECK_EQ(keys(d.screen), "Other");
 }
 
 TEST(our_row_reported_back_is_not_a_row_of_the_game) {
@@ -383,7 +450,7 @@ TEST(only_moves_and_accuse_can_be_lit) {
     Desk d;
     d.ui.clear(d.duo);
     d.ui.ready(d.duo);
-    for (const Key key : {Key::Start, Key::Back, Key::Autoplay, Key::Other, Key::None}) d.screen.light(key, 50);
+    for (const Key key : {Key::Start, Key::Back, Key::Other, Key::None}) d.screen.light(key, 50);
     CHECK_EQ(see(d.duo), "Start, Autoplay, Back");
     d.ui.clear(d.duo);
     d.ui.turn(d.duo);

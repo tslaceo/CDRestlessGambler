@@ -49,7 +49,7 @@ struct Found {
 
 }  // namespace
 
-RealUi::RealUi(uint8_t* exe, const Addresses& addresses) : exe_(exe), rva_(addresses.rva) {}
+RealUi::RealUi(uint8_t* exe, const Addresses& addresses, OwnKey& key) : exe_(exe), rva_(addresses.rva), key_(key) {}
 
 uint32_t RealUi::rowCount(void* view) { return read<uint32_t>(view, kRowCount); }
 
@@ -100,6 +100,8 @@ void RealUi::clearRows(void* view) {
     uint16_t game = gameId(view);
     clearRowsFn(view, &game, nullptr, nullptr);
 }
+
+const char* RealUi::autoplayAction() { return key_.action(); }
 
 uint32_t RealUi::actionId(const char* action) { return at<uint32_t (*)(const char*)>(Site::ActionId)(action); }
 

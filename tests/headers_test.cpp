@@ -6,15 +6,19 @@
 #include "check.h"
 #include "game/addresses.h"
 #include "game/image.h"
+#include "game/key_map.h"
 #include "game/markup.h"
 #include "journal.h"
 #include "keys.h"
+#include "own_key.h"
 #include "player.h"
 #include "plugin.h"
 #include "rules/bets.h"
 #include "rules/hands.h"
 #include "rules/types.h"
 #include "screen.h"
+#include "settings.h"
+#include "settings_file.h"
 #include "table/cheat.h"
 #include "table/reader.h"
 #include "table/view.h"
@@ -29,7 +33,7 @@ TEST(moves_and_keys_round_trip) {
         CHECK_EQ(moveOf(keyOf(move)), move);
     }
     CHECK_EQ(keyOf(NoMove), Key::None);
-    for (Key key : {Key::None, Key::Start, Key::Back, Key::Accuse, Key::Autoplay, Key::Other}) CHECK_EQ(moveOf(key), NoMove);
+    for (Key key : {Key::None, Key::Start, Key::Back, Key::Accuse, Key::Other}) CHECK_EQ(moveOf(key), NoMove);
 }
 
 TEST(action_names) {
@@ -42,7 +46,6 @@ TEST(action_names) {
     CHECK_EQ(actionOf(Key::Back), "CardMiniGameButtonB");
     CHECK_EQ(actionOf(Key::Start), "CardMiniGameButtonAPress");
     CHECK_EQ(actionOf(Key::Accuse), "CardMiniGameButtonYPress");
-    CHECK_EQ(actionOf(Key::Autoplay), "CardMiniGamePressLT");
     CHECK_EQ(actionOf(Key::None), "");
     CHECK_EQ(actionOf(Key::Other), "");
 }
@@ -70,8 +73,8 @@ TEST(rng_is_splitmix64) {   // its first number for seed 0 is 0xE220A8397B1DCDAF
 
 TEST(action_names_back_to_keys) {
     using namespace rg;
-    for (const Key key : {Key::Check, Key::Call, Key::Raise, Key::Half, Key::AllIn, Key::Fold, Key::Start, Key::Accuse, Key::Autoplay})
+    for (const Key key : {Key::Check, Key::Call, Key::Raise, Key::Half, Key::AllIn, Key::Fold, Key::Start, Key::Accuse})
         CHECK(keyOf(actionOf(key), true) == key);
     CHECK(keyOf("CardMiniGameButtonB", false) == Key::Back);
-    CHECK(keyOf("CardMiniGamePressLB", true) == Key::Other);
+    for (const char* other : {"CardMiniGamePressLB", "CardMiniGamePressLT", "RestlessGamblerAutoplay", ""}) CHECK(keyOf(other, true) == Key::Other);
 }

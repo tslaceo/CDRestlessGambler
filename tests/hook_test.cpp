@@ -237,6 +237,42 @@ TEST(a_call_we_do_not_take_comes_from_the_game) {
     CHECK_EQ(MH_Uninitialize(), MH_OK);
 }
 
+// Like the game's parser of .xml files: the fifth argument lies on the stack, in the caller's part of it.
+using Five = uint64_t (*)(uint64_t a, uint64_t b, uint64_t c, uint8_t d, uint64_t e);
+uint64_t theirFive(uint64_t a, uint64_t b, uint64_t c, uint8_t d, uint64_t e) {
+    trace += __builtin_return_address(0) == gameReturn ? "game " : "somebody ";
+    return a * 10000 + b * 1000 + c * 100 + d * 10 + e;
+}
+Five pastFive = theirFive;
+std::optional<uint64_t> takeFive(uint64_t a, uint64_t b, uint64_t c, uint8_t d, uint64_t e) {
+    if (e != 9) return {};
+    trace += "ours ";
+    return pastFive(a, b, c, d, e - 1) + 100000;
+}
+
+TEST(a_call_with_five_arguments) {
+    Code code;
+    // sub rsp, 38; mov rax, [rsp+60]; mov [rsp+20], rax; call; add rsp, 38; ret
+    uint8_t* const at = put(code.page, {0x48, 0x83, 0xEC, 0x38, 0x48, 0x8B, 0x44, 0x24, 0x60, 0x48, 0x89, 0x44, 0x24, 0x20});
+    uint8_t* const after = near32(at, {0xE8}, code.relay);
+    put(after, {0x48, 0x83, 0xC4, 0x38, 0xC3});
+    gameReturn = after;
+    const auto game = reinterpret_cast<Five>(code.page);
+
+    far64(code.relay, &theirFive);
+    trace.clear();
+    CHECK_EQ(game(1, 2, 3, 4, 5), 12345);
+    CHECK_EQ(trace, "game ");
+    const Five ours = rg::takeOrPass<takeFive, &pastFive>;
+    far64(code.relay, ours);
+    trace.clear();
+    CHECK_EQ(game(1, 2, 3, 4, 5), 12345);   // passed on, as without us
+    CHECK_EQ(trace, "game ");
+    trace.clear();
+    CHECK_EQ(game(1, 2, 3, 4, 9), 112348);   // taken, and ours is the one that calls
+    CHECK_EQ(trace, "ours somebody ");
+}
+
 // The other mod waits for the exception at this very address. MinHook would move the breakpoint to its own memory, where nobody expects
 // it, and the game would crash.
 TEST(not_on_a_breakpoint_at_the_start) {

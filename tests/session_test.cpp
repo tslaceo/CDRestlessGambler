@@ -10,6 +10,7 @@
 #include "check.h"
 #include "fake_table.h"
 #include "fake_ui.h"
+#include "game/key_map.h"
 #include "scratch.h"
 
 using namespace rg;
@@ -74,7 +75,7 @@ struct TheGame : GameSide, ClassNames {
         for (const uint64_t end = now + ms; now < end; now += 16) frame(t);
     }
     void playerPresses(const FakeTable& t, const std::string& action) { session.pressed(const_cast<void*>(t.table()), idOf(action), at()); }
-    void toggle(const FakeTable& t) { playerPresses(t, "CardMiniGamePressLT"); }
+    void toggle(const FakeTable& t) { playerPresses(t, kOwnAction); }
     void close(FakeView& v) { ui.close(v), closed_.insert(&v); }   // nobody is told
 
     uint32_t actionId(const char* action) override { return idOf(action); }
@@ -106,7 +107,8 @@ struct AtTable : TheGame {
     FakeView& view;
     FakeTable table;
 
-    explicit AtTable(Game game = Game::Duo, uint16_t id = kDuo) : view(ui.view(id)), table(game) {
+    explicit AtTable(Game game = Game::Duo, uint16_t id = kDuo, const char* ownAction = kOwnAction) : view(ui.view(id)), table(game) {
+        ui.ownAction = ownAction;
         table.sit(2, 1674, 60).gameId(id).template put<uint8_t>(0x10B, 0);
         onPress[const_cast<void*>(table.table())] = &table;
         ready(view);
@@ -488,6 +490,82 @@ TEST(the_autoplay_key) {
     w.toggle(other);
     w.frames(w.table, 32);
     CHECK_EQ(w.log.last(), "Autoplay is off: the player turned it off");
+}
+
+TEST(the_autoplay_key_is_the_one_in_the_row) {
+    for (const auto& [ours, other] : {std::pair{kOwnAction, kHatAction}, std::pair{kHatAction, kOwnAction}}) {
+        AtTable w(Game::Duo, kDuo, ours);
+        const auto check = [&] {
+            w.ready(w.view);
+            AtTable::takesReady(w.table);
+            w.frames(w.table, 200);
+            CHECK_EQ(see(w.view), "Start, Autoplay, Back");
+            CHECK_EQ(w.view.rows[1]->action, ours);
+            const int on = w.log.count("Autoplay is on");
+            w.now += 500;
+            w.playerPresses(w.table, other);
+            CHECK_EQ(w.log.count("Autoplay is on"), on);
+            w.playerPresses(w.table, ours);
+            CHECK_EQ(w.log.count("Autoplay is on"), on + 1);
+            w.now += 500;
+            w.playerPresses(w.table, ours);
+            w.frames(w.table, 32);
+        };
+        check();
+        w.ui.ownAction = other;   // the game reads its key map while the table is there: nothing changes at it
+        check();
+        w.deal(2, false);
+        w.frames(w.table, 200);
+        check();
+
+        w.table.phase(Phase::GameEnd);
+        w.clear(w.view);
+        w.frames(w.table, 200);
+        CHECK_EQ(w.log.last(), "Left the table: the game is over");
+        w.table.phase(Phase::Ready);
+        w.ready(w.view);
+        w.frames(w.table, 200);
+        CHECK_EQ(see(w.view), "Start, Autoplay, Back");
+        CHECK_EQ(w.view.rows[1]->action, other);
+        w.now += 500;
+        w.playerPresses(w.table, ours);
+        CHECK(!see(w.view).starts_with("Start, Stop"));
+        CHECK_EQ(w.log.last().find("Autoplay is on"), std::string::npos);
+        w.playerPresses(w.table, other);
+        CHECK_EQ(w.log.last(), "Autoplay is on");
+    }
+}
+
+TEST(autoplay_removed_never_starts) {
+    AtTable w(Game::Duo, kDuo, nullptr);
+    const auto pressAll = [&] {
+        for (int n = 0; n < 3; ++n) {
+            for (const char* action : {kOwnAction, kHatAction, "", "CardMiniGamePressLB", "CardCombinationPress2"}) w.playerPresses(w.table, action);
+            w.session.pressed(const_cast<void*>(w.table.table()), 0, w.at());
+            w.frames(w.table, 2000);
+        }
+        CHECK(w.presses.empty());
+        CHECK_EQ(w.log.count("Autoplay"), 0);
+    };
+    CHECK_EQ(see(w.view), "Start, Back");
+    pressAll();
+    w.deal(2, true);
+    w.offer(kAccuseCode);
+    w.frames(w.table, 200);
+    CHECK_EQ(see(w.view), "Accuse [rg-accuse rg-lit]");
+    pressAll();
+    w.bets();
+    w.table.money(0, 1400).money(2, 1574).bet(0, 100, NoMove).bet(2, 100, NoMove).pot(200).turn(0).phaseTime(1).canCheck(true);
+    w.table.hand(0, {fake::duo(3, 1), fake::duo(8, 1)}).hand(2, {fake::duo(4), fake::duo(9, 1)});
+    w.turn(w.view);
+    w.table.actions({{idOf("CardMiniGameButtonRB"), kMoveCode}, {idOf("CardMiniGameButtonA"), kMoveCode}, {idOf("CardMiniGameButtonB"), kMoveCode}});
+    w.frames(w.table, 200);
+    CHECK_EQ(see(w.view), "Check [rg-check rg-lit 100%], Call (off), Fold");
+    pressAll();
+    w.playerPresses(w.table, "CardMiniGameButtonRB");   // his own keys are his
+    CHECK_EQ(w.log.last(), "The player presses Check");
+    CHECK_EQ(see(w.view), "Check, Call (off), Fold");
+    CHECK_EQ(w.ui.count("addRow"), 0);
 }
 
 TEST(autoplay_presses_start) {

@@ -211,7 +211,7 @@ void Session::press(Key key) {
 
 void Session::pressed(void* table, uint32_t action, At at) {
     if (!table_ || table != table_ || !ownThread(at)) return;
-    if (action == idOf(Key::Autoplay)) {
+    if (const char* const own = screen_.autoplayAction(); own && action == game_.actionId(own)) {
         dropDeadRows();
         if (screen_.hidden()) return;   // the player does not see our row, so this key is not for us
         autoplay_.toggle(at.ms);

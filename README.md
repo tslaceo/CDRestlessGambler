@@ -45,16 +45,16 @@ careful with it in that round.
 
 ### Autoplay
 
-The row "Autoplay" stands in the same list: **L2** on a gamepad (LT on an Xbox one), **S** on the keyboard. While
-autoplay is on, the row says "Stop Autoplay".
+The row "Autoplay" stands in the same list: **D-pad down** on a gamepad, **F** on the keyboard. While autoplay is on, the
+row says "Stop Autoplay". You can choose another button or remove autoplay, see [Settings](#settings).
 
 - It makes the advised moves, presses Start for the next round and accuses cheaters. It never cheats for you.
 - You still see the advice: it waits a second and a half before each move.
-- To take over, press L2 / S again or just play: any move, Start, Back or Accuse you press yourself counts as usual and
-  turns autoplay off. So does "Change Dice" or "Hide Hand", your own cheating: it is on the same key as Accuse. Looking
-  at hands or at the help does not.
-- While an accusation is judged the game shows no keys, and our row is gone too. L2 / S does nothing then, and autoplay
-  stays as it was.
+- To take over, press the same button again or just play: any move, Start, Back or Accuse you press yourself counts as
+  usual and turns autoplay off. So does "Change Dice" or "Hide Hand", your own cheating: it is on the same key as
+  Accuse. Looking at hands or at the help does not.
+- While an accusation is judged the game shows no keys, and our row is gone too. Its button does nothing then, and
+  autoplay stays as it was.
 - It is off every time you sit down at a table.
 - It stops by itself when it cannot go on: nobody is left to play against, you cannot afford the next round, the game
   does not offer Start, there is no advice for your turn, or the game does not react to its press. It also stops when
@@ -64,6 +64,24 @@ autoplay is on, the row says "Stop Autoplay".
 
 **Autoplay bets your character's own silver, all that you brought to the table.** It can go All-in, and it can lose all
 of it. What it loses is gone, the same as if you had played by hand.
+
+## Settings
+
+The first time you start the game with the mod, it creates `RestlessGambler.ini` in `bin64`, next to the log. Open it in
+Notepad, change what you want and restart the game. The mod never overwrites the file.
+
+| Line | What it does |
+|---|---|
+| `Autoplay=1` | `1`: autoplay is available. `0`: it is removed, the row and its button are gone |
+| `AutoplayKey=F` | The key on the keyboard: `A C F G H L N O R S U Y`, `Enter`, `Backspace`, `Insert`, `Delete`, `Home`, `End`, `PageUp` or `PageDown` |
+| `AutoplayButton=DpadDown` | The button on a gamepad: `DpadDown`, `DpadRight`, `L3`, `R3` or `L2` (`LS`, `RS` and `LT` are the same three on Xbox) |
+
+- The best move, your chance to win and the light on Accuse are always on.
+- S and L2 belong to Deceiver's Fedora. If you wear it at the table, choose something else. Up to version 1.1.1 autoplay
+  was on these two.
+- Write a name that is not in the list, and you get F or D-pad down. The same happens when a game update or another mod
+  has put something else on your button at the tables. If `Autoplay=` has anything the mod does not understand, autoplay
+  is removed. The log says so each time.
 
 ## What it knows and what it leaves alone
 
@@ -125,7 +143,8 @@ If your other `.asi` mods work, move `RestlessGambler.asi` to the folder where t
 
 In Vortex, remove the mod and deploy. By hand, delete the three files from `bin64`, but leave `winmm.dll` if another mod
 needs it. If you have moved `RestlessGambler.asi` to the folder of your other mods, delete it there. The mod's log stays
-in `bin64` either way: delete `RestlessGambler.log` and the older one with `.old` in its name. Your saves need nothing.
+in `bin64` either way, and so do its settings: delete `RestlessGambler.log`, the older one with `.old` in its name and
+`RestlessGambler.ini`. Your saves need nothing.
 
 ## The log
 
@@ -141,6 +160,9 @@ off: the game runs as if the mod were not there, and the log says what was not f
 games need that place, the mod still works in the rest. The advice comes back with a version of the mod made for the
 update.
 
+One place is different: where the game reads its list of keys. Without it everything works, but autoplay goes back to
+L2 / S. The log says "Autoplay stays on S / L2" and why.
+
 Another mod can change one of these places too, in memory, while the game is running. This mod then looks the place up
 in the game's file, `CrimsonDesert.exe`, which it only reads, and works on top of the other mod's change. The log says
 "Changed by another mod" and names the place.
@@ -152,8 +174,9 @@ time.
 ## Known limits
 
 - Only Duo, Five-Card and Banker's Dice. Risker's Dice and the other minigames are left as they are.
-- No settings file. The autoplay key is always L2 / S; the game does not let you change its other keys at the table
-  either.
+- Only the autoplay button can be changed. The other keys at the table are the game's own.
+- Deceiver's Fedora itself has not been tested with the mod, only that S and L2 do nothing to autoplay
+  any more.
 - Our row is in the game's language only in English, Russian ("Автоплей") and Korean ("자동 플레이"). In every other
   language it says "Autoplay". The other words are the game's own.
 - The page of another mod for this game warns that a loader named `winmm.dll` can get in the way of OptiScaler. The two

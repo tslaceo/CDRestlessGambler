@@ -43,7 +43,6 @@ const char* nameOf(Key key) {
         case Key::Start: return "Start";
         case Key::Back: return "Back";
         case Key::Accuse: return "Accuse";
-        case Key::Autoplay: return "Autoplay";
         case Key::Other: return "another key";
     }
     return "?";

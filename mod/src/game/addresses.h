@@ -14,7 +14,9 @@ namespace rg {
 
 enum class Site : uint8_t {
     ParseMarkup, CompileCss, AddRow, ClearRows, PhaseCards, PhaseDice, Press, UpdateTable, ShowStick,
-    FindElement, SetText, AddClass, RemoveClass, ClassId, SetRowLabel, ActionId, Count
+    FindElement, SetText, AddClass, RemoveClass, ClassId, SetRowLabel, ActionId,
+    ParseXml,   // no game needs it: without it autoplay has no key of its own
+    Count
 };
 
 // How it went with the game's file. Different: it does not match the running game well enough, so nothing is taken from it.

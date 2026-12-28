@@ -289,7 +289,7 @@ TEST(player_move_start_back_accuse_turn_it_off) {
 TEST(view_hands_and_help_do_not) {
     On p;
     p.turn(Raise);
-    for (const Key key : {Key::Other, Key::None, Key::Autoplay}) p.bot.playerPressed(key);
+    for (const Key key : {Key::Other, Key::None}) p.bot.playerPressed(key);
     CHECK(p.bot.on());
     CHECK_EQ(p.run(1600), "Raise 1500");
 }

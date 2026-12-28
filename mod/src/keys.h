@@ -8,9 +8,9 @@
 
 namespace rg {
 
-enum class Key : uint8_t { None, Check, Call, Raise, Half, AllIn, Fold, Start, Back, Accuse, Autoplay, Other };
+enum class Key : uint8_t { None, Check, Call, Raise, Half, AllIn, Fold, Start, Back, Accuse, Other };
 
-struct Row {
+struct Row {   // of the game: our own one, Autoplay, is not among them, see Screen::autoplayAction()
     Key key;
     bool off;   // grey, cannot be pressed
     void* widget;
@@ -29,7 +29,6 @@ inline const char* actionOf(Key key) {
         case Key::Back: return "CardMiniGameButtonB";
         case Key::Start: return "CardMiniGameButtonAPress";
         case Key::Accuse: return "CardMiniGameButtonYPress";
-        case Key::Autoplay: return "CardMiniGamePressLT";
         case Key::None:
         case Key::Other: break;
     }
@@ -39,7 +38,7 @@ inline const char* actionOf(Key key) {
 // The key of a game action. Fold and Back share one action: it is Fold when the rows belong to a turn. Other for an unknown name.
 inline Key keyOf(std::string_view action, bool turn) {
     if (action == actionOf(Key::Fold)) return turn ? Key::Fold : Key::Back;
-    for (const Key key : {Key::Check, Key::Call, Key::Raise, Key::Half, Key::AllIn, Key::Start, Key::Accuse, Key::Autoplay})
+    for (const Key key : {Key::Check, Key::Call, Key::Raise, Key::Half, Key::AllIn, Key::Start, Key::Accuse})
         if (action == actionOf(key)) return key;
     return Key::Other;
 }

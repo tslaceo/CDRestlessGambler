@@ -150,6 +150,22 @@ constexpr Rule kRules[] = {
      "40 88 74 24 ?? 48 C7 C3 FF FF FF FF 4C 8B C3 49 FF C0 42 80 3C 01 00 75 ?? 89 B4 24 ?? ?? ?? ?? C6 44 24 ?? 00 "
      "48 8B 84 24 ?? ?? ?? ?? 48 85 C0 74 ?? C6 00 00 48 8B D1 48 8D 4C 24 ?? E8",
      nullptr},
+
+    // Parses the text of an .xml file (document, result, text, flags, error), here up to the end of the good way through it. +0 is where
+    // the text lies: [r13+0]. +0 in the result is the first element: it comes from +38 of the tree by way of +70 in the document.
+    {Site::ParseXml,
+     "48 89 5C 24 08 48 89 74 24 20 4C 89 44 24 18 48 89 54 24 10 57 41 54 41 55 41 56 41 57 48 81 EC ?? ?? ?? ?? "
+     "45 0F B6 E1 4D 8B E8 4C 8B FA 4C 8B F1 E8 ?? ?? ?? ?? B9 ?? ?? ?? ?? 65 48 8B 04 25 58 00 00 00 4C 8B 10 "
+     "BA ?? ?? ?? ?? 42 80 3C 11 00 B9 ?? ?? ?? ?? 74 ?? E8 ?? ?? ?? ?? EB ?? E8 ?? ?? ?? ?? 48 8B F8 48 85 C0 75 ?? "
+     "E8 ?? ?? ?? ?? 45 33 C9 45 33 C0 BA 01 00 00 00 B9 ?? ?? ?? ?? FF 15 ?? ?? ?? ?? 48 89 7C 24 ?? 33 F6 48 85 FF 74 ?? "
+     "48 89 37 48 89 77 ?? 48 89 77 ?? 48 89 77 ?? 89 77 ?? 48 89 77 ?? 48 89 77 ?? C6 47 ?? 01 48 8D 57 ?? "
+     "48 8D 8A ?? ?? ?? ?? 48 89 31 48 89 B2 ?? ?? ?? ?? 48 8D 42 ?? 48 89 02 48 8B C2 48 F7 D8 83 E0 07 48 83 C0 18 "
+     "48 03 C2 48 89 42 ?? 48 89 4A ?? 40 88 B7 ?? ?? ?? ?? EB ?? 48 8B FE 48 8B DE 48 89 5C 24 ?? 48 8B CE 48 85 FF 74 ?? "
+     "48 8D 4C 24 ?? E8 ?? ?? ?? ?? 48 8B DF 48 89 5C 24 ?? 48 8B CF 41 0F B6 C4 D0 E8 24 01 88 81 ?? ?? ?? ?? 41 80 E4 01 "
+     "49 8B 55 00 48 8B CB 74 ?? E8 ?? ?? ?? ?? EB ?? E8 ?? ?? ?? ?? 90 48 8B 43 38 49 89 46 70 49 89 5E ?? 49 8D 4E ?? "
+     "E8 ?? ?? ?? ?? 49 89 5E ?? 48 89 74 24 ?? 49 8B CE E8 ?? ?? ?? ?? 49 8D 4E ?? E8 ?? ?? ?? ?? 45 84 E4 74 ?? "
+     "49 8B D5 49 8B CE E8 ?? ?? ?? ?? C4 C1 7C 10 46 70 C4 C1 7C 11 07",
+     nullptr},
 };
 static_assert(std::size(kRules) == kSites);
 
@@ -265,7 +281,8 @@ constexpr Guard kGuards[] = {
 };
 
 constexpr const char* kNames[] = {"ParseMarkup", "CompileCss",  "AddRow",  "ClearRows", "PhaseCards",  "PhaseDice", "Press",       "UpdateTable",
-                                  "ShowStick",   "FindElement", "SetText", "AddClass",  "RemoveClass", "ClassId",   "SetRowLabel", "ActionId"};
+                                  "ShowStick",   "FindElement", "SetText", "AddClass",  "RemoveClass", "ClassId",   "SetRowLabel", "ActionId",
+                                  "ParseXml"};
 static_assert(std::size(kNames) == kSites);
 
 // The games that cannot be played without it.
@@ -274,6 +291,7 @@ uint8_t gamesOf(Site site) {
         case Site::PhaseCards: return kDuo | kFiveCard;
         case Site::PhaseDice: return kDice;
         case Site::ShowStick: return kFiveCard;
+        case Site::ParseXml: return 0;
         default: return kAll;
     }
 }

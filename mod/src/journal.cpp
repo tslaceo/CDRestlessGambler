@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <exception>
 
 #include "version.h"
 
@@ -30,7 +31,7 @@ bool Journal::open(const std::wstring& dir, std::string_view exeVersion) {
     return true;
 }
 
-void Journal::line(const char* fmt, ...) {
+void Journal::line(const char* fmt, ...) noexcept {
     if (!file_) return;
     char text[2048];
     SYSTEMTIME t;
@@ -41,10 +42,14 @@ void Journal::line(const char* fmt, ...) {
     const int size = std::vsnprintf(text + start, sizeof text - start, fmt, args);
     va_end(args);
     if (size < 0) return;
-    std::string line = text;
-    if (static_cast<size_t>(size) >= sizeof text - start) line.replace(line.size() - 3, 3, "...");
-    std::ranges::replace_if(line, [](char c) { return c == '\r' || c == '\n'; }, ' ');
-    write(std::move(line));
+    try {
+        std::string line = text;
+        if (static_cast<size_t>(size) >= sizeof text - start) line.replace(line.size() - 3, 3, "...");
+        std::ranges::replace_if(line, [](char c) { return c == '\r' || c == '\n'; }, ' ');
+        write(std::move(line));
+    } catch (const std::exception&) {
+        // Nobody can be told.
+    }
 }
 
 void Journal::write(std::string text) {

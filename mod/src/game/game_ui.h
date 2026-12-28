@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/addresses.h"
+#include "own_key.h"
 #include "screen.h"
 #include "session.h"
 
@@ -23,7 +24,7 @@ using PressFn = void (*)(void* table, uint32_t action);
 
 class RealUi : public GameUi, public GameSide {
 public:
-    RealUi(uint8_t* exe, const Addresses&);
+    RealUi(uint8_t* exe, const Addresses&, OwnKey&);
     // The way past our own hooks; has to be set before the first message.
     AddRowFn addRowFn = nullptr;
     RowsMessageFn clearRowsFn = nullptr;
@@ -42,6 +43,7 @@ public:
     void relabel(void* widget, const char* label) override;
     uint32_t playersShown(void* view) override;
     void clearRows(void* view) override;
+    const char* autoplayAction() override;
 
     // GameSide
     uint32_t actionId(const char* action) override;
@@ -62,6 +64,7 @@ private:
 
     uint8_t* exe_;
     decltype(Addresses::rva) rva_;
+    OwnKey& key_;
     Rows noted_;
 };
 

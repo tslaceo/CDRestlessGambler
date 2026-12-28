@@ -40,6 +40,7 @@ public:
     bool percentPlace = true;         // false: rows without .rg-pct, as if the markup had not been changed
     bool usedWidgets = false;         // true: a new row is a widget that was lit before
     bool ownRowsReported = false;     // true: rows added through GameUi are reported to Screen as well, like the game's own
+    const char* ownAction = "RestlessGamblerAutoplay";   // of our row at the next table; null: autoplay is removed
 
     // --- the game's side ---
     FakeView& view(uint16_t game, bool marked = true) {
@@ -139,6 +140,7 @@ public:
         note("clearRows");
         if (FakeView* v = known(view, "clearRows")) removeRows(*v);
     }
+    const char* autoplayAction() override { return ownAction; }
     void relabel(void* widget, const char* label) override {
         note("relabel " + std::string(label));
         if (alive(widget, "relabel")) static_cast<FakeWidget*>(widget)->label = label;
